@@ -62,7 +62,7 @@ does not change how mesh data is encrypted.
 ## Pairing and handshake wrapping key
 
 **Pairing** lets one device share mesh connection details with another. The QR
-protocol uses ephemeral ECDH to derive a temporary **handshake wrapping key**,
+protocol uses ephemeral ML-KEM-1024 to establish a temporary **handshake wrapping key**,
 which encrypts those details while they pass through handshake-scoped relay
 objects. The QR itself does not contain the portable key. This temporary key
 is not the mesh key and is discarded after the handshake. See the

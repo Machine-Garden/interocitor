@@ -99,25 +99,27 @@ async function loadOrCreateSigningBundle() {
   const stored = await signerStore.load();
   if (stored) {
     const parsed = JSON.parse(textDecoder.decode(stored));
+    const exportedPrivateKey = parsed.exportedPrivateKey ?? parsed.privateKeyPkcs8;
+    const exportedPublicKey = parsed.exportedPublicKey ?? parsed.publicKeySpki;
     return {
-      privateKey: await importPrivateKey(parsed.privateKeyPkcs8),
-      publicKey: await importPublicKey(parsed.publicKeySpki),
+      privateKey: await importPrivateKey(exportedPrivateKey),
+      publicKey: await importPublicKey(exportedPublicKey),
       created: false,
-      publicKeySpki: parsed.publicKeySpki,
+      exportedPublicKey,
     };
   }
 
   const { privateKey, publicKey } = await generateSigningKeypair();
   const bundle = {
-    privateKeyPkcs8: await exportPrivateKey(privateKey),
-    publicKeySpki: await exportPublicKey(publicKey),
+    exportedPrivateKey: await exportPrivateKey(privateKey),
+    exportedPublicKey: await exportPublicKey(publicKey),
   };
   await signerStore.save(textEncoder.encode(JSON.stringify(bundle)));
   return {
     privateKey,
     publicKey,
     created: true,
-    publicKeySpki: bundle.publicKeySpki,
+    exportedPublicKey: bundle.exportedPublicKey,
   };
 }
 
@@ -128,7 +130,7 @@ async function addPhone() {
     els.signOutput.textContent = JSON.stringify(
       {
         created: bundle.created,
-        publicKeySpki: bundle.publicKeySpki,
+        exportedPublicKey: bundle.exportedPublicKey,
         authenticators: signerStore.listAuthenticators?.(),
       },
       null,
@@ -201,7 +203,7 @@ async function provisionSigner() {
   els.signOutput.textContent = JSON.stringify(
     {
       created: bundle.created,
-      publicKeySpki: bundle.publicKeySpki,
+      exportedPublicKey: bundle.exportedPublicKey,
     },
     null,
     2,

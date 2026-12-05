@@ -116,8 +116,12 @@ Use a separate namespace for a signing-key bundle.
 
 The stored blob can be a JSON bundle that contains:
 
-- an exported PKCS#8 private key;
-- the corresponding SPKI public key.
+- the private-key string returned by `exportPrivateKey`;
+- the matching string returned by `exportPublicKey`.
+
+New signing bundles use ML-DSA-87. Check the browser/authenticator blob-size
+limit before enrollment, since the private-key export is larger than an ES256
+export. See [Signing](../../core/docs/signing.md) for key formats and sizes.
 
 The application then loads the bundle only when it needs to sign:
 
@@ -137,8 +141,8 @@ let publicKey;
 
 if (stored) {
   const bundle = JSON.parse(new TextDecoder().decode(stored));
-  privateKey = await importPrivateKey(bundle.privateKeyPkcs8);
-  publicKey = await importPublicKey(bundle.publicKeySpki);
+  privateKey = await importPrivateKey(bundle.exportedPrivateKey);
+  publicKey = await importPublicKey(bundle.exportedPublicKey);
 } else {
   const created = await generateSigningKeypair();
   privateKey = created.privateKey;
@@ -146,8 +150,8 @@ if (stored) {
   await signerStore.save(
     new TextEncoder().encode(
       JSON.stringify({
-        privateKeyPkcs8: await exportPrivateKey(privateKey),
-        publicKeySpki: await exportPublicKey(publicKey),
+        exportedPrivateKey: await exportPrivateKey(privateKey),
+        exportedPublicKey: await exportPublicKey(publicKey),
       }),
     ),
   );
@@ -161,7 +165,7 @@ const token = await signToken(privateKey, {
 
 This is a partial application fragment: the app must define serialization,
 rotation, JWT claims, verification policy, and failure handling. The exported
-PKCS#8 bytes are the application signing key and enter JavaScript after the
+private-key material is the application signing key and enter JavaScript after the
 WebAuthn ceremony; the authenticator's private WebAuthn credential key is not
 used to sign this JWT.
 

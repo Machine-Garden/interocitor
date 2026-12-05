@@ -633,7 +633,7 @@ export async function createGeneratorSession(
         );
         const received = await decryptCredentials(wrappingKey, envelope, transcript, 3);
         if (Date.now() >= deadline) throw new Error("Pairing invitation has expired");
-        await relayCleanup(adapter, paths);
+        relayCleanup(adapter, paths).catch(() => {});
         return received;
       } finally {
         secretKey.fill(0);
@@ -694,6 +694,6 @@ export async function runScannerHandshake(
   );
   const received = await decryptCredentials(wrappingKey, envelope, transcript, 3);
   if (Date.now() >= deadline) throw new Error("Pairing invitation has expired");
-  await relayCleanup(adapter, paths);
+  relayCleanup(adapter, paths).catch(() => {});
   return received;
 }

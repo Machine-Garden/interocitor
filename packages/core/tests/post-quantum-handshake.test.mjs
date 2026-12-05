@@ -23,6 +23,30 @@ const credentials = {
 const timing = { pollIntervalMs: 1, timeoutMs: 1000 };
 
 for (const intent of ["share", "join"]) {
+  test(
+    `successful ${intent} pairing returns when best-effort relay deletion stalls`,
+    { timeout: 500 },
+    async () => {
+      const adapter = new MemoryAdapter();
+      adapter.deleteFile = () => new Promise(() => {});
+      const common = { adapter, relayBase: "/relay", ...credentials, ...timing };
+      const offer =
+        intent === "share" ? await generateShareQR(common) : await generateJoinQR(common);
+      const scanner = handleScannedQR({
+        ...common,
+        payload: offer.qrPayload,
+        ownCredentials: credentials,
+      });
+      const [generated, scanned] = await Promise.all([
+        intent === "share" ? offer.complete() : offer.credentials,
+        scanner,
+      ]);
+      assert.deepEqual(intent === "share" ? scanned : generated, credentials);
+    },
+  );
+}
+
+for (const intent of ["share", "join"]) {
   test(`default ${intent} pairing uses ML-KEM-1024 and transfers existing credential fields`, async () => {
     const adapter = new MemoryAdapter();
     const captured = [];

@@ -41,7 +41,7 @@ What stands behind it today, and what does not:
   browser-through-worker sync suite. The Google Drive adapter has no automated
   coverage.
 - Content encryption uses WebCrypto AES-GCM. New pairing uses ML-KEM-1024,
-  and optional signing uses ECDSA. The implementation and protocol composition
+  and new signing keys use ML-DSA-87. The implementation and protocol composition
   await independent security audit.
 - Recovery, pairing, and reset paths are tested against the failures the
   authors thought of. Nothing here has been hardened by a user base yet.

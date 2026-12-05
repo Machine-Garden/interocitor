@@ -1,43 +1,9 @@
 // compass: interocitor.trust.signing
 
 /**
- * Signing layer — ECDSA P-256 / SHA-256 via Web Crypto API.
- *
- * Asymmetric signatures: a private key signs data, the matching public key
- * verifies it. Unlike the mesh key (symmetric AES-GCM) and the pairing
- * channel (ECDH key agreement), signing keys are about *authenticity* and
- * *integrity*, not confidentiality. Signed payloads are not secret — anyone
- * with the public key can read and verify them.
- *
- * `signToken`/`verifyToken` produce a compact, JWT-shaped token on our own
- * terms: `base64url(claims).base64url(signature)`. There is no algorithm
- * negotiation and no JOSE header — the algorithm is fixed (ES256), so a token
- * cannot be downgraded by an attacker rewriting a header. Claims are a plain
- * JSON object the caller controls; this module only adds/checks `iat`/`exp`
- * when asked.
- *
- * @see {@link ../../docs/signing.md | Signing (identity without identity)}
- *   — what a signature proves without accounts or an authority, and where key
- *   custody has to live.
- *
- * @example
- * ```ts
- * import {
- *   generateSigningKeypair,
- *   exportPublicKey,
- *   importPublicKey,
- *   signToken,
- *   verifyToken,
- * } from '@interocitor/core/crypto/signing';
- *
- * const { privateKey, publicKey } = await generateSigningKeypair();
- * const token = await signToken(privateKey, { sub: 'device-1', scope: 'read' });
- *
- * // Anyone holding the exported public key can verify:
- * const pub = await exportPublicKey(publicKey);
- * const claims = await verifyToken(await importPublicKey(pub), token);
- * // claims => { sub: 'device-1', scope: 'read' } or null if invalid/expired
- * ```
+ * Raw signatures and two-part tokens. New keys use ML-DSA-87. Imported ES256
+ * keys retain classical verification. The trusted key selects the algorithm.
+ * See ../../docs/signing.md for formats, custody and trust establishment.
  */
 
 const ECDSA_PARAMS = { name: "ECDSA", namedCurve: "P-256" } as const;
@@ -45,36 +11,106 @@ const SIGN_ALGO = { name: "ECDSA", hash: "SHA-256" } as const;
 
 import { base64UrlToBytes as b64urlToUint8, bytesToBase64Url as uint8ToB64url } from "./base64.ts";
 import { asBufferSource } from "./bytes.ts";
+import { ml_dsa87 } from "./post-quantum-signing.ts";
+import { sharedGlobalState } from "../core/shared-global-state.ts";
 
 const toBuffer = asBufferSource;
 
-// ─── Key generation & transport ──────────────────────────────────────
+export type SigningAlgorithm = "ML-DSA-87" | "ES256";
 
-/** Generate an ECDSA P-256 signing keypair. The private key is extractable
- *  so it can be exported for backup/custody; keep it secret. */
-export async function generateSigningKeypair(): Promise<CryptoKeyPair> {
-  return crypto.subtle.generateKey(ECDSA_PARAMS, true, ["sign", "verify"]);
+/** Opaque in-memory handle. Export secret material explicitly through exportPrivateKey. */
+export interface PostQuantumSigningKey {
+  readonly algorithm: "ML-DSA-87";
+  readonly type: "public" | "private";
 }
 
-/** Export the public key as a base64url SPKI string (safe to publish). */
-export async function exportPublicKey(key: CryptoKey): Promise<string> {
+export type SigningKey = CryptoKey | PostQuantumSigningKey;
+
+export interface SigningKeyPair {
+  publicKey: SigningKey;
+  privateKey: SigningKey;
+}
+
+export interface GenerateSigningKeypairOptions {
+  /** Default ML-DSA-87. Select ES256 to issue classical signatures. */
+  algorithm?: SigningAlgorithm;
+}
+
+const postQuantumKeys = sharedGlobalState(
+  "core.crypto.ml-dsa-handles.v1",
+  () => new WeakMap<PostQuantumSigningKey, Uint8Array>(),
+  (value) => value instanceof WeakMap,
+);
+
+function isPostQuantumKey(key: SigningKey): key is PostQuantumSigningKey {
+  return key.algorithm === "ML-DSA-87";
+}
+
+function holdPostQuantumKey(bytes: Uint8Array, type: "public" | "private"): PostQuantumSigningKey {
+  const key: PostQuantumSigningKey = Object.freeze({ algorithm: "ML-DSA-87", type });
+  postQuantumKeys.set(key, bytes);
+  return key;
+}
+
+function postQuantumMaterial(key: PostQuantumSigningKey, type: "public" | "private"): Uint8Array {
+  const bytes = postQuantumKeys.get(key);
+  if (key.type !== type || !bytes) throw new TypeError(`Invalid ${type} signing key`);
+  return bytes;
+}
+
+function importPostQuantumKey(encoded: string, type: "public" | "private"): PostQuantumSigningKey {
+  const prefix = `ic-signing:v1:ML-DSA-87:${type}:`;
+  if (!encoded.startsWith(prefix)) throw new TypeError("Unsupported signing key format or kind");
+  const body = encoded.slice(prefix.length);
+  const bytes = b64urlToUint8(body);
+  const length = type === "public" ? ml_dsa87.lengths.publicKey : ml_dsa87.lengths.secretKey;
+  if (bytes.length !== length || uint8ToB64url(bytes) !== body)
+    throw new TypeError("Invalid ML-DSA-87 signing key");
+  return holdPostQuantumKey(bytes, type);
+}
+
+// ─── Key generation & transport ──────────────────────────────────────
+
+/** Generate ML-DSA-87 keys by default. Select ES256 explicitly for classical signing. */
+export async function generateSigningKeypair(
+  options: GenerateSigningKeypairOptions = {},
+): Promise<SigningKeyPair> {
+  if (options.algorithm === "ES256")
+    return crypto.subtle.generateKey(ECDSA_PARAMS, true, ["sign", "verify"]);
+  if (options.algorithm !== undefined && options.algorithm !== "ML-DSA-87")
+    throw new TypeError("Unsupported signing algorithm");
+  const { publicKey, secretKey } = ml_dsa87.keygen();
+  return {
+    publicKey: holdPostQuantumKey(publicKey, "public"),
+    privateKey: holdPostQuantumKey(secretKey, "private"),
+  };
+}
+
+/** Export a versioned ML-DSA public key or base64url ES256 SPKI. */
+export async function exportPublicKey(key: SigningKey): Promise<string> {
+  if (isPostQuantumKey(key))
+    return `ic-signing:v1:ML-DSA-87:public:${uint8ToB64url(postQuantumMaterial(key, "public"))}`;
   return uint8ToB64url(new Uint8Array(await crypto.subtle.exportKey("spki", key)));
 }
 
-/** Import a public key from a base64url SPKI string produced by exportPublicKey. */
-export async function importPublicKey(spki: string): Promise<CryptoKey> {
+/** Import an exported public key. Its trusted format selects the verification algorithm. */
+export async function importPublicKey(spki: string): Promise<SigningKey> {
+  if (spki.startsWith("ic-signing:")) return importPostQuantumKey(spki, "public");
   return crypto.subtle.importKey("spki", toBuffer(b64urlToUint8(spki)), ECDSA_PARAMS, true, [
     "verify",
   ]);
 }
 
-/** Export the private key as a base64url PKCS#8 string. Treat as a secret. */
-export async function exportPrivateKey(key: CryptoKey): Promise<string> {
+/** Export a versioned ML-DSA private key or base64url ES256 PKCS8. Keep the result secret. */
+export async function exportPrivateKey(key: SigningKey): Promise<string> {
+  if (isPostQuantumKey(key))
+    return `ic-signing:v1:ML-DSA-87:private:${uint8ToB64url(postQuantumMaterial(key, "private"))}`;
   return uint8ToB64url(new Uint8Array(await crypto.subtle.exportKey("pkcs8", key)));
 }
 
-/** Import a private key from a base64url PKCS#8 string produced by exportPrivateKey. */
-export async function importPrivateKey(pkcs8: string): Promise<CryptoKey> {
+/** Import a private key produced by exportPrivateKey, rejecting unknown versions and algorithms. */
+export async function importPrivateKey(pkcs8: string): Promise<SigningKey> {
+  if (pkcs8.startsWith("ic-signing:")) return importPostQuantumKey(pkcs8, "private");
   return crypto.subtle.importKey("pkcs8", toBuffer(b64urlToUint8(pkcs8)), ECDSA_PARAMS, true, [
     "sign",
   ]);
@@ -82,19 +118,27 @@ export async function importPrivateKey(pkcs8: string): Promise<CryptoKey> {
 
 // ─── Raw byte signing ────────────────────────────────────────────────
 
-/** Sign raw bytes; returns the base64url signature (P-1363 r||s, 64 bytes). */
-export async function sign(privateKey: CryptoKey, data: Uint8Array): Promise<string> {
+/** Sign bytes with the key's algorithm and return a base64url signature. */
+export async function sign(privateKey: SigningKey, data: Uint8Array): Promise<string> {
+  if (isPostQuantumKey(privateKey))
+    return uint8ToB64url(ml_dsa87.sign(data, postQuantumMaterial(privateKey, "private")));
   const sig = await crypto.subtle.sign(SIGN_ALGO, privateKey, toBuffer(data));
   return uint8ToB64url(new Uint8Array(sig));
 }
 
 /** Verify a base64url signature over raw bytes. */
 export async function verify(
-  publicKey: CryptoKey,
+  publicKey: SigningKey,
   data: Uint8Array,
   signature: string,
 ): Promise<boolean> {
   try {
+    if (isPostQuantumKey(publicKey))
+      return ml_dsa87.verify(
+        b64urlToUint8(signature),
+        data,
+        postQuantumMaterial(publicKey, "public"),
+      );
     return await crypto.subtle.verify(
       SIGN_ALGO,
       publicKey,
@@ -128,11 +172,11 @@ export interface VerifyTokenOptions {
  * Create a compact signed token: `base64url(claims).base64url(signature)`.
  *
  * The signed bytes are exactly the encoded-claims segment, so verification is
- * unambiguous and there is no header to tamper with. The algorithm is fixed
- * (ES256) and never read from the token.
+ * unambiguous and there is no header to tamper with. The trusted key selects
+ * the algorithm, which is never read from the token.
  */
 export async function signToken(
-  privateKey: CryptoKey,
+  privateKey: SigningKey,
   claims: SignedClaims,
   options: SignTokenOptions = {},
 ): Promise<string> {
@@ -152,7 +196,7 @@ export async function signToken(
  * signature is invalid, the token is malformed, or it has expired.
  */
 export async function verifyToken(
-  publicKey: CryptoKey,
+  publicKey: SigningKey,
   token: string,
   options: VerifyTokenOptions = {},
 ): Promise<SignedClaims | null> {
@@ -167,11 +211,14 @@ export async function verifyToken(
   let claims: SignedClaims;
   try {
     claims = JSON.parse(new TextDecoder().decode(b64urlToUint8(encodedClaims))) as SignedClaims;
+    if (typeof claims !== "object" || claims === null || Array.isArray(claims)) return null;
   } catch {
     return null;
   }
 
   const checkExpiry = options.checkExpiry ?? true;
+  if (claims.exp !== undefined && (typeof claims.exp !== "number" || !Number.isFinite(claims.exp)))
+    return null;
   if (checkExpiry && typeof claims.exp === "number") {
     const now = Math.floor(Date.now() / 1000);
     if (now > claims.exp + (options.toleranceSeconds ?? 0)) return null;

@@ -270,7 +270,7 @@ authorize an in-place change of the local encryption domain.
 | `createGeneratorSession`, `runScannerHandshake`                                                                                                                                               | Lower-level pairing handshake control.                                                    |
 | `PairingCapabilities`, `PairingCapabilityId`, `HandshakeChannelOptions`, `MESH_GRANT_AUTHORIZATION_V1`, `INDIRECT_MESH_ROUTING_V1`                                                            | Fail-closed negotiation for protected and indirect pairing.                               |
 | `@interocitor/core/adapters/memory`, `@interocitor/core/adapters/webdav`, `@interocitor/core/adapters/s3`, `@interocitor/core/adapters/google-drive`, `@interocitor/core/adapters/cloudflare` | Mailbox transports.                                                                       |
-| `@interocitor/core/crypto/signing`                                                                                                                                                            | ECDSA authorship and capability-token helpers.                                            |
+| `@interocitor/core/crypto/signing`                                                                                                                                                            | ML-DSA-87 and ES256 authorship and token helpers.                                         |
 
 For exact signatures, configuration defaults, lifecycle effects, events, and
 typed errors, use the [Core API reference](docs/api-reference.md).

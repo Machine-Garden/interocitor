@@ -1,78 +1,6 @@
 /**
- * @interocitor/core low-level handshake channel
- *
- * Ephemeral ECDH-P256 key exchange over a shared cloud backend (relay).
- * Direct mode can use the mesh backend; protected pairing can use a separately
- * authorized bootstrap adapter.
- *
- * ## Roles (determined by QR intent, not by which device is "bigger")
- *
- *   Generator  — device that created the QR or pair URL and holds the
- *                corresponding ephemeral ECDH private key.
- *
- *   Scanner    — device that obtained the payload and has generatorPub.
- *
- * ## Protocol
- *
- *   intent = "share"  →  Generator already has credentials.
- *                         Scanner is joining → Scanner reads relay → gets credentials.
- *                         (Scanner pushes scannerPub so Generator can encrypt for it.)
- *
- *   intent = "join"   →  Generator wants credentials.
- *                         Scanner has credentials → Scanner writes to relay.
- *                         (Generator just waits and reads.)
- *
- * Both intents use identical wire mechanics; only which side writes
- * credentials differs.
- *
- * ## Wire sequence (both intents)
- *
- *   Scanner                                  Relay                    Generator
- *   ───────                                  ─────                    ─────────
- *   [has generatorPub from QR]
- *   generate ephemeral keypair (Es, es)
- *   sharedSecret = ECDH(generatorPub, es)
- *   wrappingKey  = HKDF(sharedSecret)
- *                                  write scanner-pub.json (Es, capabilities?) →
- *                                                                  read scanner-pub.json
- *                                                                  sharedSecret = ECDH(Es, eg)
- *                                                                  wrappingKey  = HKDF(sharedSecret)
- *                                                                  validate capabilities
- *
- *   ── if intent == "share": Generator has credentials, Scanner receives ──
- *                                                                  encrypt credentials
- *                                  ← write credentials.json
- *   read credentials.json
- *   decrypt → remotePath, passphrase, connectionConfig?
- *
- *   ── if intent == "join": Scanner has credentials, Generator receives ──
- *   encrypt credentials
- *                                  write credentials.json →
- *                                                                  read credentials.json
- *                                                                  decrypt → remotePath, passphrase,
- *                                                                            connectionConfig?
- *
- *   [whoever received credentials deletes relay files — best-effort]
- *
- * ## Relay files (scoped by handshakeId)
- *
- *   {relayBase}/handshake/{handshakeId}/scanner-pub.json
- *     — scanner's ephemeral ECDH public key and optional capability profile
- *   {relayBase}/handshake/{handshakeId}/credentials.json
- *     — encrypted {remotePath, passphrase?, connectionConfig?}; version 2
- *       authenticates the negotiated capability transcript when required
- *
- * ## Security
- *
- *   wrappingKey is derived from ECDH(generatorPub, scannerPriv)
- *              = ECDH(scannerPub, generatorPriv)   (commutativity)
- *
- *   Anyone with cloud access sees scanner-pub.json and credentials.json.
- *   Without generatorPub from the invitation payload and one participant's
- *   private key, cloud access alone cannot derive wrappingKey. Anyone who
- *   obtains the complete invitation payload and can access the relay can act
- *   as the scanner, so applications must treat QR images and pair URLs as
- *   short-lived capabilities.
+ * Device pairing over an opaque relay. ML-KEM-1024 sessions authenticate the
+ * complete v3 transcript. Classical P-256 sessions require explicit selection.
  */
 
 import { base64UrlToBytes, bytesToBase64Url } from "../crypto/base64.ts";
@@ -87,10 +15,12 @@ import {
   type PairingCapabilities,
 } from "./capabilities.ts";
 import { assertValidHandshakeId } from "./handshake-id.ts";
+import { ml_kem1024 } from "./post-quantum.ts";
 import {
   assertHandshakeIntent,
   snapshotHandshakeQRPayload,
   type HandshakeQRPayload,
+  type PairingSuite,
 } from "./qr.ts";
 
 // ─── ECDH / crypto helpers ───────────────────────────────────────────
@@ -134,7 +64,7 @@ async function deriveWrappingKey(myPriv: CryptoKey, peerPub: CryptoKey): Promise
 // ─── Credential envelope ─────────────────────────────────────────────
 
 interface CredentialEnvelope {
-  v: 1 | 2;
+  v: 1 | 2 | 3;
   iv: string; // base64url AES-GCM IV
   ct: string; // base64url ciphertext of JSON-encoded CredentialPayload
 }
@@ -180,6 +110,7 @@ async function encryptCredentials(
   wrappingKey: CryptoKey,
   creds: HandshakeCredentials,
   additionalData?: Uint8Array,
+  version: 1 | 2 | 3 = additionalData === undefined ? 1 : 2,
 ): Promise<string> {
   const stableCredentials = snapshotHandshakeCredentials(creds);
   const payload: CredentialPayload = { remotePath: stableCredentials.remotePath };
@@ -200,7 +131,7 @@ async function encryptCredentials(
     pt,
   );
   const env: CredentialEnvelope = {
-    v: additionalData === undefined ? 1 : 2,
+    v: version,
     iv: uint8ToB64url(ivRaw),
     ct: uint8ToB64url(new Uint8Array(ct)),
   };
@@ -211,9 +142,12 @@ async function decryptCredentials(
   wrappingKey: CryptoKey,
   envelope: string,
   additionalData?: Uint8Array,
+  expectedVersion?: 3,
 ): Promise<HandshakeCredentials> {
   const { v, iv, ct } = JSON.parse(envelope) as CredentialEnvelope;
-  if (v !== 1 && v !== 2) throw new Error(`Unknown handshake envelope version: ${v}`);
+  if (expectedVersion === 3 ? v !== 3 : v !== 1 && v !== 2) {
+    throw new Error(`Unexpected handshake envelope version: ${v}`);
+  }
   if (v === 1 && additionalData !== undefined) {
     throw new Error("Pairing capability negotiation requires handshake envelope version 2");
   }
@@ -371,6 +305,10 @@ export interface HandshakeCredentials {
 }
 
 export interface HandshakeChannelOptions {
+  /** Permit a P-256 invitation. Default false. */
+  allowClassicalPairing?: boolean;
+  /** Generator-side copy of the adapter metadata advertised in its invitation. */
+  adapterConfig?: string;
   pollIntervalMs?: number;
   timeoutMs?: number;
   /** Features supported or required by this participant. */
@@ -380,7 +318,10 @@ export interface HandshakeChannelOptions {
 // ─── Generator side ──────────────────────────────────────────────────
 
 export interface GeneratorSession {
-  /** Generator's ephemeral ECDH public key — goes into the QR payload. */
+  /** Present for post-quantum sessions and copied into the invitation. */
+  suite?: "ML-KEM-1024";
+  expiresAt?: number;
+  /** Generator's ephemeral public key, copied into the invitation. */
   generatorPub: string;
   /**
    * Wait for the scanner to appear on the relay, then complete the handshake.
@@ -401,7 +342,7 @@ export interface GeneratorSession {
   ): Promise<HandshakeCredentials | null>;
 }
 
-export async function createGeneratorSession(): Promise<GeneratorSession> {
+async function createClassicalGeneratorSession(): Promise<GeneratorSession> {
   const keypair = await generateECDHKeypair();
   const generatorPub = await exportECDHPublicKey(keypair.publicKey);
 
@@ -478,7 +419,7 @@ export async function createGeneratorSession(): Promise<GeneratorSession> {
  *                    scannerPub, then writes encrypted credentials,
  *                    resolves with null (scanner already has them).
  */
-export async function runScannerHandshake(
+async function runClassicalScannerHandshake(
   adapter: StorageAdapter,
   payload: HandshakeQRPayload,
   ownCredentials: HandshakeCredentials | null,
@@ -544,4 +485,218 @@ export async function runScannerHandshake(
   await relayWrite(adapter, paths.credentials, envelope);
   // Scanner already has credentials; nothing new to return.
   return null;
+}
+
+export interface GeneratorSessionOptions {
+  /** Default ML-KEM-1024. P-256 requires an explicit selection. */
+  suite?: PairingSuite;
+  /** Lifetime of a post-quantum invitation, in milliseconds. Default 120000. */
+  timeoutMs?: number;
+}
+
+function decodeKemValue(value: string): Uint8Array {
+  const bytes = b64urlToUint8(value);
+  if (bytes.length !== 1568 || uint8ToB64url(bytes) !== value) {
+    throw new Error("Invalid ML-KEM-1024 pairing material");
+  }
+  return bytes;
+}
+
+function postQuantumTranscript(
+  payload: HandshakeQRPayload,
+  cipherText: string,
+  scannerCapabilities: PairingCapabilities | undefined,
+): Uint8Array {
+  return new TextEncoder().encode(
+    JSON.stringify({
+      v: 3,
+      suite: payload.suite,
+      expiresAt: payload.expiresAt,
+      intent: payload.intent,
+      handshakeId: payload.handshakeId,
+      generatorPub: payload.generatorPub,
+      adapterConfig: payload.adapterConfig,
+      cipherText,
+      generatorCapabilities: normalizePairingCapabilities(payload.capabilities),
+      scannerCapabilities: normalizePairingCapabilities(scannerCapabilities),
+    }),
+  );
+}
+
+async function derivePostQuantumWrappingKey(
+  secret: Uint8Array,
+  transcript: Uint8Array,
+): Promise<CryptoKey> {
+  try {
+    const source = await crypto.subtle.importKey("raw", toBuffer(secret), "HKDF", false, [
+      "deriveKey",
+    ]);
+    const salt = await crypto.subtle.digest("SHA-384", toBuffer(transcript));
+    return await crypto.subtle.deriveKey(
+      {
+        name: "HKDF",
+        hash: "SHA-384",
+        salt,
+        info: new TextEncoder().encode("interocitor-handshake-v3/ML-KEM-1024"),
+      },
+      source,
+      WRAP_ALGO,
+      false,
+      ["encrypt", "decrypt"],
+    );
+  } finally {
+    secret.fill(0);
+  }
+}
+
+/** Create a single-use post-quantum pairing session, or explicitly select classical pairing. */
+export async function createGeneratorSession(
+  options: GeneratorSessionOptions = {},
+): Promise<GeneratorSession> {
+  if (options.suite === "ECDH-P256") return createClassicalGeneratorSession();
+  if (options.suite !== undefined && options.suite !== "ML-KEM-1024") {
+    throw new TypeError("Unsupported pairing suite");
+  }
+  const lifetime = options.timeoutMs ?? 120_000;
+  if (
+    !Number.isSafeInteger(lifetime) ||
+    lifetime <= 0 ||
+    !Number.isSafeInteger(Date.now() + lifetime)
+  ) {
+    throw new TypeError("Invalid pairing invitation lifetime");
+  }
+  const { publicKey, secretKey } = ml_kem1024.keygen();
+  const generatorPub = uint8ToB64url(publicKey);
+  const expiresAt = Date.now() + lifetime;
+  let consumed = false;
+  return {
+    suite: "ML-KEM-1024",
+    generatorPub,
+    expiresAt,
+    async complete(adapter, handshakeId, relayBase, intent, ownCredentials, channelOptions = {}) {
+      if (consumed) throw new Error("Pairing session has already been consumed");
+      consumed = true;
+      try {
+        const payload = snapshotHandshakeQRPayload({
+          suite: "ML-KEM-1024",
+          expiresAt,
+          intent,
+          handshakeId,
+          generatorPub,
+          adapterConfig: channelOptions.adapterConfig,
+          capabilities: channelOptions.capabilities,
+        });
+        const credentials =
+          intent === "share" ? snapshotHandshakeCredentials(ownCredentials) : null;
+        const deadline = Math.min(expiresAt, Date.now() + (channelOptions.timeoutMs ?? lifetime));
+        if (Date.now() >= deadline) throw new Error("Pairing invitation has expired");
+        const paths = relayPaths(handshakeId, relayBase);
+        const capabilities = normalizePairingCapabilities(payload.capabilities);
+        assertPairingCapabilitiesCompatible(capabilities, capabilities);
+        const interval = channelOptions.pollIntervalMs ?? 2000;
+        const hello = await pollFor(
+          async () => {
+            const text = await relayRead(adapter, paths.scannerPub);
+            if (text === null) return null;
+            const value = JSON.parse(text);
+            if (
+              value?.v !== 3 ||
+              value.suite !== "ML-KEM-1024" ||
+              typeof value.cipherText !== "string"
+            ) {
+              throw new Error("Invalid post-quantum scanner hello");
+            }
+            const scannerCapabilities = normalizePairingCapabilities(value.capabilities);
+            assertPairingCapabilitiesCompatible(capabilities, scannerCapabilities);
+            return {
+              cipherText: value.cipherText as string,
+              capabilities: pairingCapabilitiesForWire(scannerCapabilities),
+            };
+          },
+          interval,
+          deadline - Date.now(),
+        );
+        const transcript = postQuantumTranscript(payload, hello.cipherText, hello.capabilities);
+        const secret = ml_kem1024.decapsulate(decodeKemValue(hello.cipherText), secretKey);
+        const wrappingKey = await derivePostQuantumWrappingKey(secret, transcript);
+        if (Date.now() >= deadline) throw new Error("Pairing invitation has expired");
+        if (intent === "share") {
+          await relayWrite(
+            adapter,
+            paths.credentials,
+            await encryptCredentials(wrappingKey, credentials!, transcript, 3),
+          );
+          return null;
+        }
+        const envelope = await pollFor(
+          () => relayRead(adapter, paths.credentials),
+          interval,
+          deadline - Date.now(),
+        );
+        const received = await decryptCredentials(wrappingKey, envelope, transcript, 3);
+        if (Date.now() >= deadline) throw new Error("Pairing invitation has expired");
+        await relayCleanup(adapter, paths);
+        return received;
+      } finally {
+        secretKey.fill(0);
+      }
+    },
+  };
+}
+
+/** Complete the advertised pairing suite, permitting classical invitations only by explicit opt-in. */
+export async function runScannerHandshake(
+  adapter: StorageAdapter,
+  payload: HandshakeQRPayload,
+  ownCredentials: HandshakeCredentials | null,
+  relayBase: string,
+  options: HandshakeChannelOptions = {},
+): Promise<HandshakeCredentials | null> {
+  const stable = snapshotHandshakeQRPayload(payload);
+  if (stable.suite === undefined) {
+    if (!options.allowClassicalPairing)
+      throw new Error("Classical pairing requires explicit opt-in");
+    return runClassicalScannerHandshake(adapter, stable, ownCredentials, relayBase, options);
+  }
+  const credentials =
+    stable.intent === "join" ? snapshotHandshakeCredentials(ownCredentials) : null;
+  const deadline = Math.min(stable.expiresAt!, Date.now() + (options.timeoutMs ?? 120_000));
+  if (Date.now() >= deadline) throw new Error("Pairing invitation has expired");
+  const paths = relayPaths(stable.handshakeId, relayBase);
+  const generatorCapabilities = normalizePairingCapabilities(stable.capabilities);
+  const scannerCapabilities = normalizePairingCapabilities(options.capabilities);
+  assertPairingCapabilitiesCompatible(scannerCapabilities, generatorCapabilities);
+  const { cipherText, sharedSecret } = ml_kem1024.encapsulate(decodeKemValue(stable.generatorPub));
+  const encoded = uint8ToB64url(cipherText);
+  const scannerProfile = pairingCapabilitiesForWire(scannerCapabilities);
+  const transcript = postQuantumTranscript(stable, encoded, scannerProfile);
+  const wrappingKey = await derivePostQuantumWrappingKey(sharedSecret, transcript);
+  if (Date.now() >= deadline) throw new Error("Pairing invitation has expired");
+  await relayWrite(
+    adapter,
+    paths.scannerPub,
+    JSON.stringify({
+      v: 3,
+      suite: "ML-KEM-1024",
+      cipherText: encoded,
+      capabilities: scannerProfile,
+    }),
+  );
+  if (stable.intent === "join") {
+    await relayWrite(
+      adapter,
+      paths.credentials,
+      await encryptCredentials(wrappingKey, credentials!, transcript, 3),
+    );
+    return null;
+  }
+  const envelope = await pollFor(
+    () => relayRead(adapter, paths.credentials),
+    options.pollIntervalMs ?? 2000,
+    deadline - Date.now(),
+  );
+  const received = await decryptCredentials(wrappingKey, envelope, transcript, 3);
+  if (Date.now() >= deadline) throw new Error("Pairing invitation has expired");
+  await relayCleanup(adapter, paths);
+  return received;
 }

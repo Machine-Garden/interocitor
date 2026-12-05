@@ -176,6 +176,10 @@ A non-null key source encrypts row payloads, snapshots, and durable file bodies
 before the adapter receives them. It does not hide object paths, sizes, timing,
 request identity, device metadata, or the manifest.
 
+New device pairing uses ML-KEM-1024 and authenticated AES-256-GCM credential
+envelopes. Classical pairing requires explicit permission on both sides.
+See [Pair a device](docs/pairing.md) for invitation custody and suite policy.
+
 ### Mailbox adapter
 
 | Entry point                               | Choose it when                                                          |

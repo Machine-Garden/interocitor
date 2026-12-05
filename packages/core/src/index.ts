@@ -76,6 +76,7 @@ export type {
 // ─── Engine ───────────────────────────────────────────────────────────
 
 export { Interocitor, type InterocitorInitContext } from "./core/sync-engine.ts";
+export type { MeshCopyOptions, MeshCopyResult } from "./core/mesh-copy.ts";
 export {
   InterocitorReader,
   type InterocitorReaderConfig,

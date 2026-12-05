@@ -219,6 +219,31 @@ test("invitation lifetime includes time spent waiting for the human", async () =
   assert.deepEqual(adapter.dump(), {});
 });
 
+test("a delayed scanner hello cannot initiate credential publication after expiry", async () => {
+  const adapter = new MemoryAdapter();
+  const session = await createGeneratorSession({ timeoutMs: 100 });
+  const payload = {
+    suite: session.suite,
+    expiresAt: session.expiresAt,
+    generatorPub: session.generatorPub,
+    handshakeId: "slow-hello",
+    intent: "join",
+  };
+  const write = adapter.writeFile.bind(adapter);
+  adapter.writeFile = async (path, data) => {
+    if (path.endsWith("scanner-pub.json")) await delay(120);
+    return write(path, data);
+  };
+  await assert.rejects(
+    () => runScannerHandshake(adapter, payload, credentials, "/relay", timing),
+    /expired/,
+  );
+  assert.equal(
+    Object.keys(adapter.dump()).some((path) => path.endsWith("credentials.json")),
+    false,
+  );
+});
+
 test("unsupported required capabilities reject before sending a hello or credentials", async () => {
   const adapter = new MemoryAdapter();
   const share = await generateShareQR({

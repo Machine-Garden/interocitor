@@ -621,11 +621,9 @@ export async function createGeneratorSession(
         const wrappingKey = await derivePostQuantumWrappingKey(secret, transcript);
         if (Date.now() >= deadline) throw new Error("Pairing invitation has expired");
         if (intent === "share") {
-          await relayWrite(
-            adapter,
-            paths.credentials,
-            await encryptCredentials(wrappingKey, credentials!, transcript, 3),
-          );
+          const envelope = await encryptCredentials(wrappingKey, credentials!, transcript, 3);
+          if (Date.now() >= deadline) throw new Error("Pairing invitation has expired");
+          await relayWrite(adapter, paths.credentials, envelope);
           return null;
         }
         const envelope = await pollFor(
@@ -683,11 +681,10 @@ export async function runScannerHandshake(
     }),
   );
   if (stable.intent === "join") {
-    await relayWrite(
-      adapter,
-      paths.credentials,
-      await encryptCredentials(wrappingKey, credentials!, transcript, 3),
-    );
+    if (Date.now() >= deadline) throw new Error("Pairing invitation has expired");
+    const envelope = await encryptCredentials(wrappingKey, credentials!, transcript, 3);
+    if (Date.now() >= deadline) throw new Error("Pairing invitation has expired");
+    await relayWrite(adapter, paths.credentials, envelope);
     return null;
   }
   const envelope = await pollFor(

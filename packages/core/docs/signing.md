@@ -12,7 +12,7 @@ forge a signed record — they do not hold the private key. Authority comes from
 key, not a server, so the mesh stays peer-to-peer and offline-first.
 
 Signing is separate from the mesh key (symmetric AES-GCM, confidentiality) and
-from the pairing channel (ECDH key agreement). Signed payloads are **not
+from the pairing channel (ML-KEM key establishment). Signed payloads are **not
 secret** — they are _trustworthy_. Anyone holding the public key can read and
 verify them.
 
@@ -96,7 +96,7 @@ Pick the right tool for the goal:
 - **Hide data from some members** → seal it under an extra key
   ([Tainted files](tainted-files.md)).
 - **Grant read access to encrypted data** → wrap a content key for a recipient
-  with the pairing channel's ECDH primitives
+  through the pairing channel
   ([Shared key scenarios](shared-key-scenarios.md)).
 
 Signing and sealing compose: a parent can sign a record _and_ seal an

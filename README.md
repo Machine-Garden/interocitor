@@ -40,8 +40,9 @@ What stands behind it today, and what does not:
   capability test, and the shipped example applications, but has no
   browser-through-worker sync suite. The Google Drive adapter has no automated
   coverage.
-- The cryptography is WebCrypto AES-GCM and ECDSA behind a small wrapper. No
-  independent security audit has been performed.
+- Content encryption uses WebCrypto AES-GCM. New pairing uses ML-KEM-1024,
+  and optional signing uses ECDSA. The implementation and protocol composition
+  await independent security audit.
 - Recovery, pairing, and reset paths are tested against the failures the
   authors thought of. Nothing here has been hardened by a user base yet.
 

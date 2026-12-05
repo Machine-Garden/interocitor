@@ -30,8 +30,9 @@ yarn add @interocitor/core
 ```
 
 Core compresses encrypted payloads with `CompressionStream("deflate-raw")`, so
-it needs a runtime that provides that format: Node.js 20.12 or later (21.2 or later on the 21 line), Cloudflare
-Workers, or a current browser.
+it needs a runtime that provides that format. Supported Node.js versions are
+20.19 or later on the 20.x line, or 22 and later. Cloudflare Workers and current
+browsers are also supported.
 
 Adapters are exported as separate package entry points, so applications import
 only the backend they use.
@@ -175,6 +176,10 @@ storage and device security controls.
 A non-null key source encrypts row payloads, snapshots, and durable file bodies
 before the adapter receives them. It does not hide object paths, sizes, timing,
 request identity, device metadata, or the manifest.
+
+New device pairing uses ML-KEM-1024 and authenticated AES-256-GCM credential
+envelopes. Classical pairing requires explicit permission on both sides.
+See [Pair a device](docs/pairing.md) for invitation custody and suite policy.
 
 ### Mailbox adapter
 

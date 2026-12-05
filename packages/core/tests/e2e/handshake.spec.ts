@@ -99,13 +99,15 @@ test.describe("QR payload encoding", () => {
       const scannerAdapter = new MemoryAdapter();
       let scannerError = "";
       try {
-        await runScannerHandshake(scannerAdapter, payload, null, "/relay");
+        await runScannerHandshake(scannerAdapter, payload, null, "/relay", {
+          allowClassicalPairing: true,
+        });
       } catch (error) {
         scannerError = (error as Error).message;
       }
 
       const generatorAdapter = new MemoryAdapter();
-      const generator = await createGeneratorSession();
+      const generator = await createGeneratorSession({ suite: "ECDH-P256" });
       let generatorError = "";
       try {
         await generator.complete(generatorAdapter, payload.handshakeId, "/relay", "share", {
@@ -143,7 +145,7 @@ test.describe("QR payload encoding", () => {
       };
 
       const lowLevelAdapter = new MemoryAdapter();
-      const lowLevelGenerator = await createGeneratorSession();
+      const lowLevelGenerator = await createGeneratorSession({ suite: "ECDH-P256" });
       let scannerError = "";
       try {
         await runScannerHandshake(
@@ -155,6 +157,7 @@ test.describe("QR payload encoding", () => {
           } as any,
           credentials,
           "/relay",
+          { allowClassicalPairing: true },
         );
       } catch (error) {
         scannerError = (error as Error).message;
@@ -175,7 +178,7 @@ test.describe("QR payload encoding", () => {
       }
 
       const highLevelAdapter = new MemoryAdapter();
-      const highLevelGenerator = await createGeneratorSession();
+      const highLevelGenerator = await createGeneratorSession({ suite: "ECDH-P256" });
       let capabilityStarted!: () => void;
       let resumeCapabilities!: () => void;
       const capabilitiesStarted = new Promise<void>((resolve) => {
@@ -195,6 +198,7 @@ test.describe("QR payload encoding", () => {
         generatorPub: highLevelGenerator.generatorPub,
       };
       const handling = handleScannedQR({
+        allowClassicalPairing: true,
         adapter: highLevelAdapter,
         relayBase: "/relay",
         payload,
@@ -244,6 +248,7 @@ test.describe("QR payload encoding", () => {
       let highLevelError = "";
       try {
         await generateShareQR({
+          suite: "ECDH-P256",
           adapter: highLevelAdapter,
           relayBase: "/relay",
           ...invalidCredentials,
@@ -252,7 +257,7 @@ test.describe("QR payload encoding", () => {
         highLevelError = (error as Error).message;
       }
 
-      const generator = await createGeneratorSession();
+      const generator = await createGeneratorSession({ suite: "ECDH-P256" });
       const generatorAdapter = new MemoryAdapter();
       let generatorError = "";
       try {
@@ -279,6 +284,7 @@ test.describe("QR payload encoding", () => {
           },
           invalidCredentials,
           "/relay",
+          { allowClassicalPairing: true },
         );
       } catch (error) {
         scannerError = (error as Error).message;
@@ -310,7 +316,7 @@ test.describe("QR payload encoding", () => {
         await import("/packages/core/dist/index.js");
       const { MemoryAdapter } = await import("/packages/core/dist/adapters/memory.js");
       const adapter = new MemoryAdapter();
-      const generator = await createGeneratorSession();
+      const generator = await createGeneratorSession({ suite: "ECDH-P256" });
       const payload = {
         intent: "join" as const,
         handshakeId: "stable-join-credentials",
@@ -336,6 +342,7 @@ test.describe("QR payload encoding", () => {
         connectionConfig: "intended-config",
       };
       const handling = handleScannedQR({
+        allowClassicalPairing: true,
         adapterFromConfig: async () => {
           factoryStarted();
           await pause;
@@ -370,6 +377,7 @@ test.describe("QR payload encoding", () => {
       const { generateKey, keyToPassphrase } = await import("/packages/core/dist/crypto/keys.js");
       const passphrase = await keyToPassphrase(await generateKey());
       const { qrPayload, qrEncoded } = await generateShareQR({
+        suite: "ECDH-P256",
         adapter: new MemoryAdapter(),
         relayBase: "/",
         remotePath: "/secret-path",
@@ -489,6 +497,7 @@ test.describe("Pairing capability negotiation", () => {
       let highLevel = "";
       try {
         await generateShareQR({
+          suite: "ECDH-P256",
           adapter: highLevelAdapter,
           relayBase: "/relay",
           remotePath: "/mesh",
@@ -500,7 +509,7 @@ test.describe("Pairing capability negotiation", () => {
           error instanceof UnsupportedPairingCapabilityError ? error.code : "unexpected-error";
       }
 
-      const generator = await createGeneratorSession();
+      const generator = await createGeneratorSession({ suite: "ECDH-P256" });
       const generatorAdapter = new MemoryAdapter();
       let lowLevelGenerator = "";
       try {
@@ -529,7 +538,7 @@ test.describe("Pairing capability negotiation", () => {
           },
           null,
           "/relay",
-          { capabilities },
+          { allowClassicalPairing: true, capabilities },
         );
       } catch (error) {
         lowLevelScanner =
@@ -584,6 +593,7 @@ test.describe("Pairing capability negotiation", () => {
         required: [INDIRECT_MESH_ROUTING_V1],
       };
       const pending = generateShareQR({
+        suite: "ECDH-P256",
         adapter: new PausedAdapter(),
         relayBase: "/relay",
         remotePath: "/mesh",
@@ -622,6 +632,7 @@ test.describe("Pairing capability negotiation", () => {
       const adapter = new CapturingAdapter();
       const connectionConfig = '{"baseUrl":"https://worker/io/device-only"}';
       const share = await generateShareQR({
+        suite: "ECDH-P256",
         adapter,
         relayBase: "/relay",
         remotePath: "/mesh",
@@ -633,6 +644,7 @@ test.describe("Pairing capability negotiation", () => {
       const [, received] = await Promise.all([
         share.complete(),
         handleScannedQR({
+          allowClassicalPairing: true,
           adapter,
           relayBase: "/relay",
           payload: share.qrPayload,
@@ -669,6 +681,7 @@ test.describe("Pairing capability negotiation", () => {
       const { MemoryAdapter } = await import("/packages/core/dist/adapters/memory.js");
       const adapter = new MemoryAdapter();
       const share = await generateShareQR({
+        suite: "ECDH-P256",
         adapter,
         relayBase: "/relay",
         remotePath: "/mesh",
@@ -681,6 +694,7 @@ test.describe("Pairing capability negotiation", () => {
 
       try {
         await handleScannedQR({
+          allowClassicalPairing: true,
           adapter,
           relayBase: "/relay",
           payload: share.qrPayload,
@@ -718,6 +732,7 @@ test.describe("Pairing capability negotiation", () => {
       const { MemoryAdapter } = await import("/packages/core/dist/adapters/memory.js");
       const adapter = new MemoryAdapter();
       const share = await generateShareQR({
+        suite: "ECDH-P256",
         adapter,
         relayBase: "/relay",
         remotePath: "/mesh",
@@ -739,6 +754,7 @@ test.describe("Pairing capability negotiation", () => {
       const [generator, scanner] = await Promise.allSettled([
         share.complete(),
         handleScannedQR({
+          allowClassicalPairing: true,
           adapter,
           relayBase: "/relay",
           payload: share.qrPayload,
@@ -794,6 +810,7 @@ test.describe("Pairing capability negotiation", () => {
         },
       };
       const share = await generateShareQR({
+        suite: "ECDH-P256",
         adapter: new MemoryAdapter(),
         relayBase: "/relay",
         remotePath: "/mesh",
@@ -844,6 +861,7 @@ test.describe("Pairing capability negotiation", () => {
       const adapter = new CapabilityAdapter();
       const perCall = { supported: [MESH_GRANT_AUTHORIZATION_V1], required: [] };
       const share = await generateShareQR({
+        suite: "ECDH-P256",
         adapter,
         relayBase: "/relay",
         remotePath: "/mesh",
@@ -857,6 +875,7 @@ test.describe("Pairing capability negotiation", () => {
       const [, received] = await Promise.all([
         share.complete(),
         handleScannedQR({
+          allowClassicalPairing: true,
           adapter,
           relayBase: "/relay",
           payload: share.qrPayload,
@@ -896,6 +915,7 @@ test.describe("Pairing capability negotiation", () => {
 
       try {
         await generateShareQR({
+          suite: "ECDH-P256",
           adapter: new CapabilityAdapter(),
           relayBase: "/relay",
           remotePath: "/mesh",
@@ -924,6 +944,7 @@ test.describe("Pairing capability negotiation", () => {
         required: [INDIRECT_MESH_ROUTING_V1],
       };
       const share = await generateShareQR({
+        suite: "ECDH-P256",
         adapter,
         relayBase: "/relay",
         remotePath: "/mesh",
@@ -943,6 +964,7 @@ test.describe("Pairing capability negotiation", () => {
       const [generator, scanner] = await Promise.allSettled([
         share.complete(),
         handleScannedQR({
+          allowClassicalPairing: true,
           adapter,
           relayBase: "/relay",
           payload: tamperedPayload,
@@ -988,6 +1010,7 @@ test.describe("Pairing capability negotiation", () => {
       };
       const adapter = new CapturingAdapter();
       const join = await generateJoinQR({
+        suite: "ECDH-P256",
         adapter,
         relayBase: "/relay",
         capabilities,
@@ -995,6 +1018,7 @@ test.describe("Pairing capability negotiation", () => {
         timeoutMs: 5_000,
       });
       await handleScannedQR({
+        allowClassicalPairing: true,
         adapter,
         relayBase: "/relay",
         payload: join.qrPayload,
@@ -1031,6 +1055,7 @@ test.describe("Pairing capability negotiation", () => {
       const { MemoryAdapter } = await import("/packages/core/dist/adapters/memory.js");
       const adapter = new MemoryAdapter();
       const share = await generateShareQR({
+        suite: "ECDH-P256",
         adapter,
         relayBase: "/relay",
         remotePath: "/mesh",
@@ -1070,6 +1095,7 @@ test.describe("Pairing capability negotiation", () => {
       const { MemoryAdapter } = await import("/packages/core/dist/adapters/memory.js");
       const adapter = new MemoryAdapter();
       const join = await generateJoinQR({
+        suite: "ECDH-P256",
         adapter,
         relayBase: "/relay",
         capabilities: {
@@ -1092,7 +1118,7 @@ test.describe("Pairing capability negotiation", () => {
           capabilityFreePayload,
           { remotePath: "/mesh", passphrase: null },
           "/relay",
-          { pollIntervalMs: 10, timeoutMs: 5_000 },
+          { allowClassicalPairing: true, pollIntervalMs: 10, timeoutMs: 5_000 },
         ),
       ]);
       return {
@@ -1217,6 +1243,7 @@ test.describe("generateShareQR + handleScannedQR (share flow)", () => {
       const passphrase = await keyToPassphrase(await generateKey());
 
       const share = await generateShareQR({
+        suite: "ECDH-P256",
         adapter,
         relayBase: "/",
         remotePath: "/team-alpha",
@@ -1228,6 +1255,7 @@ test.describe("generateShareQR + handleScannedQR (share flow)", () => {
       const [, received] = await Promise.all([
         share.complete(),
         handleScannedQR({
+          allowClassicalPairing: true,
           adapter,
           relayBase: "/",
           payload: share.qrPayload,
@@ -1255,6 +1283,7 @@ test.describe("generateShareQR + handleScannedQR (share flow)", () => {
 
       const adapter = new MemoryAdapter();
       const share = await generateShareQR({
+        suite: "ECDH-P256",
         adapter,
         relayBase: "/",
         remotePath: "/plain-team",
@@ -1266,6 +1295,7 @@ test.describe("generateShareQR + handleScannedQR (share flow)", () => {
       const [, received] = await Promise.all([
         share.complete(),
         handleScannedQR({
+          allowClassicalPairing: true,
           adapter,
           relayBase: "/",
           payload: share.qrPayload,
@@ -1290,6 +1320,7 @@ test.describe("generateShareQR + handleScannedQR (share flow)", () => {
       const adapter = new MemoryAdapter();
       const passphrase = await keyToPassphrase(await generateKey());
       const share = await generateShareQR({
+        suite: "ECDH-P256",
         adapter,
         relayBase: "/",
         remotePath: "/cleanup-test",
@@ -1302,6 +1333,7 @@ test.describe("generateShareQR + handleScannedQR (share flow)", () => {
       await Promise.all([
         share.complete(),
         handleScannedQR({
+          allowClassicalPairing: true,
           adapter,
           relayBase: "/",
           payload: share.qrPayload,
@@ -1329,6 +1361,7 @@ test.describe("generateShareQR + handleScannedQR (share flow)", () => {
       const { MemoryAdapter } = await import("/packages/core/dist/adapters/memory.js");
 
       const share = await generateShareQR({
+        suite: "ECDH-P256",
         adapter: new MemoryAdapter(),
         relayBase: "/",
         remotePath: "/timeout",
@@ -1360,6 +1393,7 @@ test.describe("generateJoinQR + handleScannedQR (join flow)", () => {
       const passphrase = await keyToPassphrase(await generateKey());
 
       const join = await generateJoinQR({
+        suite: "ECDH-P256",
         adapter,
         relayBase: "/",
         pollIntervalMs: 50,
@@ -1368,6 +1402,7 @@ test.describe("generateJoinQR + handleScannedQR (join flow)", () => {
 
       // Scanner (has credentials) scans the join QR and pushes credentials
       await handleScannedQR({
+        allowClassicalPairing: true,
         adapter,
         relayBase: "/",
         payload: join.qrPayload,
@@ -1400,6 +1435,7 @@ test.describe("generateJoinQR + handleScannedQR (join flow)", () => {
 
       const adapter = new MemoryAdapter();
       const join = await generateJoinQR({
+        suite: "ECDH-P256",
         adapter,
         relayBase: "/",
         pollIntervalMs: 50,
@@ -1407,6 +1443,7 @@ test.describe("generateJoinQR + handleScannedQR (join flow)", () => {
       });
 
       await handleScannedQR({
+        allowClassicalPairing: true,
         adapter,
         relayBase: "/",
         payload: join.qrPayload,
@@ -1429,6 +1466,7 @@ test.describe("generateJoinQR + handleScannedQR (join flow)", () => {
       const { MemoryAdapter } = await import("/packages/core/dist/adapters/memory.js");
 
       const join = await generateJoinQR({
+        suite: "ECDH-P256",
         adapter: new MemoryAdapter(),
         relayBase: "/",
         pollIntervalMs: 50,
@@ -1449,9 +1487,14 @@ test.describe("generateJoinQR + handleScannedQR (join flow)", () => {
       const { generateJoinQR, handleScannedQR } = await import("/packages/core/dist/index.js");
       const { MemoryAdapter } = await import("/packages/core/dist/adapters/memory.js");
 
-      const join = await generateJoinQR({ adapter: new MemoryAdapter(), relayBase: "/" });
+      const join = await generateJoinQR({
+        suite: "ECDH-P256",
+        adapter: new MemoryAdapter(),
+        relayBase: "/",
+      });
       try {
         await handleScannedQR({
+          allowClassicalPairing: true,
           adapter: new MemoryAdapter(),
           relayBase: "/",
           payload: join.qrPayload,
@@ -1516,8 +1559,8 @@ test.describe("Security", () => {
       const { MemoryAdapter } = await import("/packages/core/dist/adapters/memory.js");
       const adapter = new MemoryAdapter();
       const base = { adapter, relayBase: "/", remotePath: "/m", passphrase: null };
-      const a = await generateShareQR(base);
-      const b = await generateShareQR(base);
+      const a = await generateShareQR({ ...base, suite: "ECDH-P256" });
+      const b = await generateShareQR({ ...base, suite: "ECDH-P256" });
       return { same: a.qrPayload.handshakeId === b.qrPayload.handshakeId };
     });
     expect(result.same).toBe(false);
@@ -1532,6 +1575,7 @@ test.describe("QR output shape", () => {
       const { generateShareQR } = await import("/packages/core/dist/index.js");
       const { MemoryAdapter } = await import("/packages/core/dist/adapters/memory.js");
       const { qrPayload } = await generateShareQR({
+        suite: "ECDH-P256",
         adapter: new MemoryAdapter(),
         relayBase: "/",
         remotePath: "/m",
@@ -1553,6 +1597,7 @@ test.describe("QR output shape", () => {
       const { generateJoinQR } = await import("/packages/core/dist/index.js");
       const { MemoryAdapter } = await import("/packages/core/dist/adapters/memory.js");
       const { pairUrl, qrEncoded, qrPayload } = await generateJoinQR({
+        suite: "ECDH-P256",
         adapter: new MemoryAdapter(),
         relayBase: "/",
       });

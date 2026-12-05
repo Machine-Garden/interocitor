@@ -69,6 +69,8 @@ export type {
   PairingCapabilities,
   PairingCapabilityId,
   GeneratorSession,
+  GeneratorSessionOptions,
+  PairingSuite,
 } from "./handshake/index.ts";
 
 // ─── Engine ───────────────────────────────────────────────────────────

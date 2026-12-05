@@ -1,121 +1,9 @@
 // compass: interocitor.trust.pairing
 
 /**
- * @interocitor/core handshake API
- *
- * Secure device pairing via QR code.
- *
- * Both devices must be able to reach and authenticate to the relay backend.
- * An optional adapterConfig in the payload can identify the endpoint, but it
- * must not contain storage credentials.
- *
- * ## Two intents
- *
- * A QR code is generated with one of two intents, declared by the
- * **generator** (the device showing the QR):
- *
- *   "share" — I have mesh credentials. Scan me and I will push them to
- *             you through the relay.
- *
- *   "join"  — I want to join a mesh. Scan me and push your credentials
- *             to me through the relay.
- *
- * The **scanner** (the device that reads the QR) always does the
- * opposite: it receives when the generator shares, and it pushes when
- * the generator joins.
- *
- * ## Which device shows the QR?
- *
- *   Desktop already in mesh, Mobile wants to join
- *     → Desktop generates "share" QR, Mobile scans → Mobile joins.
- *
- *   Mobile wants to join, shows QR to Desktop that is already in mesh
- *     → Mobile generates "join" QR, Desktop scans → Mobile joins.
- *
- * ## QR or pair-link payload
- *
- *   Cloud piece  →  handshakeId
- *                   Scopes two relay files on the shared backend.
- *                   Carries no decryption key or authorization by itself.
- *
- *   Invitation   →  generatorPub (ephemeral ECDH-P256 public key)
- *                   The scanner derives a wrapping key from it via ECDH.
- *
- * Treat the complete QR or pair URL as a short-lived invitation capability:
- * anyone who obtains it and can access the relay can act as the scanner.
- * remotePath, passphrase, and optional recipient-specific connectionConfig are
- * not in the payload. They travel through the relay in the ECDH-encrypted
- * credential envelope. Capability metadata is public negotiation state.
- *
- * ## Usage
- *
- * ### Generate a "share" QR (device already in mesh)
- *
- * ```ts
- * import { generateShareQR } from '@interocitor/core';
- *
- * const { qrEncoded, pairUrl, complete } = await generateShareQR({
- *   adapter,
- *   relayBase:  '/Interocitor',   // any path on the shared backend
- *   remotePath: '/Interocitor/team-alpha',
- *   passphrase: keySource.getPortableKey(), // base58 string or null
- *   pairBaseUrl: 'https://app.example.com/pair',
- * });
- *
- * renderQR(qrEncoded);   // show QR on screen
- * await complete();      // publish credentials after receiving the scanner hello
- * ```
- *
- * ### Generate a "join" QR (device wanting to join)
- *
- * ```ts
- * import {
- *   generateJoinQR,
- *   Interocitor,
- *   PortablePassphraseKeySource,
- * } from '@interocitor/core';
- *
- * const { qrEncoded, pairUrl, credentials } = await generateJoinQR({
- *   adapter,
- *   relayBase: '/Interocitor',
- *   pairBaseUrl: 'https://app.example.com/pair',
- * });
- *
- * renderQR(qrEncoded);
- * const received = await credentials;
- * const db = new Interocitor(adapter, {
- *   remotePath: received.remotePath,
- *   localStore,
- *   keySource: received.passphrase === null
- *     ? null
- *     : new PortablePassphraseKeySource({ portableKey: received.passphrase }),
- * });
- * await db.init();
- * await db.connect();
- * ```
- *
- * ### Handle a scanned QR / opened pair URL
- *
- * ```ts
- * import { handleScannedQR, parseQRFromUrl } from '@interocitor/core';
- *
- * const payload = parseQRFromUrl(urlFragment);
- * // or: const payload = decodeQRPayload(rawQRString);
- *
- * const result = await handleScannedQR({
- *   adapter,
- *   relayBase: '/Interocitor',
- *   payload,
- *   // required when payload.intent === 'join' (scanner must have credentials):
- *   ownCredentials: { remotePath, passphrase: keySource.getPortableKey() },
- * });
- *
- * if (result) {
- *   // intent was 'share'; this application helper constructs a new engine
- *   await connectReceivedCredentials(result.remotePath, result.passphrase);
- * }
- * // intent was 'join' — we pushed credentials, nothing to do on scanner side
- * ```
+ * Device pairing through generateShareQR, generateJoinQR, and handleScannedQR.
+ * New sessions use ML-KEM-1024. Both endpoints authenticate to the relay through
+ * the host application. See ../../docs/pairing.md for custody and protocol limits.
  */
 
 import type { StorageAdapter } from "../core/types.ts";
@@ -155,7 +43,13 @@ export {
   createGeneratorSession,
   runScannerHandshake,
 } from "./channel.ts";
-export type { HandshakeChannelOptions, HandshakeCredentials, GeneratorSession } from "./channel.ts";
+export type {
+  HandshakeChannelOptions,
+  HandshakeCredentials,
+  GeneratorSession,
+  GeneratorSessionOptions,
+} from "./channel.ts";
+export type { PairingSuite } from "./qr.ts";
 
 // ─── Helpers ─────────────────────────────────────────────────────────
 
@@ -178,6 +72,8 @@ async function resolvePairingCapabilities(
 // ─── generateShareQR ─────────────────────────────────────────────────
 
 export interface GenerateShareQROptions {
+  /** Default ML-KEM-1024. Select ECDH-P256 explicitly for a classical peer. */
+  suite?: import("./qr.ts").PairingSuite;
   /** Storage adapter connected to the shared backend. */
   adapter: StorageAdapter;
   /**
@@ -208,7 +104,7 @@ export interface GenerateShareQROptions {
 export interface GenerateShareQRResult {
   /** The raw QR payload object. */
   qrPayload: HandshakeQRPayload;
-  /** Compact base64url string — pass to any QR library. */
+  /** Compact invitation string for a QR encoder with sufficient byte capacity. */
   qrEncoded: string;
   /** Full pair URL with payload in fragment. null if pairBaseUrl not provided. */
   pairUrl: string | null;
@@ -249,12 +145,13 @@ export async function generateShareQR(
   const stableCapabilities =
     capabilities === undefined ? undefined : snapshotPairingCapabilities(capabilities);
 
-  const session = await createGeneratorSession();
+  const session = await createGeneratorSession({ suite: options.suite, timeoutMs });
   const handshakeId = generateHandshakeId();
   const resolvedCapabilities = await resolvePairingCapabilities(adapter, stableCapabilities);
 
   const adapterConfig = adapter.getHandshakeConfig?.();
   const qrPayload: HandshakeQRPayload = {
+    ...(session.suite && { suite: session.suite, expiresAt: session.expiresAt }),
     intent: "share",
     handshakeId,
     generatorPub: session.generatorPub,
@@ -271,6 +168,7 @@ export async function generateShareQR(
         pollIntervalMs,
         timeoutMs,
         capabilities: resolvedCapabilities,
+        adapterConfig,
       });
     },
   };
@@ -279,6 +177,8 @@ export async function generateShareQR(
 // ─── generateJoinQR ──────────────────────────────────────────────────
 
 export interface GenerateJoinQROptions {
+  /** Default ML-KEM-1024. Select ECDH-P256 explicitly for a classical peer. */
+  suite?: import("./qr.ts").PairingSuite;
   /** Storage adapter connected to the shared backend. */
   adapter: StorageAdapter;
   /**
@@ -299,7 +199,7 @@ export interface GenerateJoinQROptions {
 export interface GenerateJoinQRResult {
   /** The raw QR payload object. */
   qrPayload: HandshakeQRPayload;
-  /** Compact base64url string — pass to any QR library. */
+  /** Compact invitation string for a QR encoder with sufficient byte capacity. */
   qrEncoded: string;
   /** Full pair URL with payload in fragment. null if pairBaseUrl not provided. */
   pairUrl: string | null;
@@ -322,12 +222,13 @@ export async function generateJoinQR(
   const stableCapabilities =
     capabilities === undefined ? undefined : snapshotPairingCapabilities(capabilities);
 
-  const session = await createGeneratorSession();
+  const session = await createGeneratorSession({ suite: options.suite, timeoutMs });
   const handshakeId = generateHandshakeId();
   const resolvedCapabilities = await resolvePairingCapabilities(adapter, stableCapabilities);
 
   const adapterConfig = adapter.getHandshakeConfig?.();
   const qrPayload: HandshakeQRPayload = {
+    ...(session.suite && { suite: session.suite, expiresAt: session.expiresAt }),
     intent: "join",
     handshakeId,
     generatorPub: session.generatorPub,
@@ -342,7 +243,7 @@ export async function generateJoinQR(
       relayBase,
       "join",
       null, // generator doesn't have credentials — it wants them
-      { pollIntervalMs, timeoutMs, capabilities: resolvedCapabilities },
+      { pollIntervalMs, timeoutMs, capabilities: resolvedCapabilities, adapterConfig },
     )
     .then((result) => {
       if (!result) throw new Error("join handshake produced no credentials");
@@ -360,6 +261,8 @@ export async function generateJoinQR(
 // ─── handleScannedQR ─────────────────────────────────────────────────
 
 export interface HandleScannedQROptions {
+  /** Permit a P-256 invitation. Default false. */
+  allowClassicalPairing?: boolean;
   /**
    * Storage adapter connected to the shared backend.
    * Optional only when `adapterFromConfig` can reconstruct one from the QR.
@@ -442,6 +345,7 @@ export async function handleScannedQR(
   const resolvedCapabilities = await resolvePairingCapabilities(adapter, stableCapabilities);
 
   return runScannerHandshake(adapter, payload, stableOwnCredentials, relayBase, {
+    allowClassicalPairing: options.allowClassicalPairing,
     pollIntervalMs,
     timeoutMs,
     capabilities: resolvedCapabilities,

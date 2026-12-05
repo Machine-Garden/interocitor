@@ -10,6 +10,15 @@ short orientation, use the package README. For shared-key deployment modes and
 auditor-facing scenarios, see
 [Shared key scenarios](shared-key-scenarios.md).
 
+## Device enrollment
+
+New pairing uses ephemeral ML-KEM-1024, HKDF-SHA-384 and AES-256-GCM, with
+mandatory transcript authentication and local invitation expiry. Classical
+P-256 pairing requires explicit selection and scanner permission. An invite
+holder with relay access can enroll, so the host must authorize the ceremony
+and protect the invitation. Existing mesh keys retain the exposure of every
+channel that has distributed them. See [Pair devices](pairing.md).
+
 ## What encryption protects
 
 When a mesh is configured with a non-null `keySource`, the engine uses

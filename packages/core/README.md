@@ -303,6 +303,11 @@ typed errors, use the [Core API reference](docs/api-reference.md).
 
 ## Build common capabilities
 
+Use `source.copyToNewMesh(destination, options)` to move current live data to
+a fresh mesh key, with retry checkpoints and remote readback. The source stays
+available for reconciliation and rollback. See [Move a mesh to a fresh
+key](docs/mesh-key-migration.md) before coordinating device cutover.
+
 - [Pair a device](docs/pairing.md)
 - [Create and use recovery phrases](docs/recovery.md)
 - [Choose portable or bound shared keys](docs/shared-key-scenarios.md)

@@ -273,6 +273,29 @@ worker. Core does not ship the cache; it ships the reference that makes one
 safe. Keep policy labels such as taints on the row as well. See
 [Tainted files](tainted-files.md).
 
+## Copy to a fresh mesh key
+
+`source.copyToNewMesh(destination, options?)` returns `Promise<MeshCopyResult>`
+after copying and verifying current live rows and selected durable files.
+Both engines must be connected and encrypted, with distinct identities and
+local stores, different keys and matching schema versions. The destination
+must use AES-256-GCM and be dedicated to this operation.
+
+`MeshCopyOptions.filePaths` adds durable application paths outside the live
+row-reference graph and defaults to an empty list. Nested same-mesh `FileRef`
+objects are discovered automatically. `resolveSealKey(taint, path)` supplies
+the existing extra key for each sealed file. It is required when the selected
+files include a seal and can return a key or a promise.
+
+The result contains source and destination mesh IDs and copied row/file counts.
+A destination-local checkpoint supports retries against the same snapshot.
+Unavailable files, mismatched digests, missing keys, changed source or target
+state, queued publication work and failed remote readback reject. Existing
+source data and partial destination state remain available after failure.
+The host pauses writers, reconciles offline devices and switches application
+routes after success. Follow [Move a mesh to a fresh
+key](mesh-key-migration.md) for the complete procedure and security boundary.
+
 ## `SyncConfig`
 
 ### Identity, storage, and schema

@@ -14,6 +14,8 @@
  *   — wrapper shape, publication, lookup, restoration, and deletion.
  */
 
+import { generateMnemonic, validateMnemonic } from "@scure/bip39";
+import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { base64UrlToBytes, bytesToBase64Url } from "./base64.ts";
 import { asBufferSource } from "./bytes.ts";
 import type { StorageAdapter } from "../core/types.ts";
@@ -26,6 +28,17 @@ const KEK_INFO = encoder.encode("interocitor.recovery.kek.v1");
 const ROOT_ITERATIONS = 600_000;
 const RECOVERY_FOLDER = "/.interocitor/recovery";
 const LOCATOR_RE = /^[A-Za-z0-9_-]{43}$/;
+
+/** Generate a 24-word English BIP-39 recovery phrase with 256 bits of randomness. */
+export function generateRecoveryPhrase(): string {
+  return generateMnemonic(wordlist, 256);
+}
+
+/** Check a 24-word recovery phrase's encoding and checksum; randomness depends on its source. */
+export function validateRecoveryPhrase(phrase: string): boolean {
+  const normalized = normalizePhrase(phrase);
+  return normalized.split(" ").length === 24 && validateMnemonic(normalized, wordlist);
+}
 
 export interface RecoveredMeshCredentials {
   /** Remote root passed back to `Interocitor` as `remotePath`. */

@@ -124,6 +124,8 @@ export {
   type VerifyTokenOptions,
 } from "./crypto/signing.ts";
 export {
+  generateRecoveryPhrase,
+  validateRecoveryPhrase,
   recoveryLocator,
   createRecoveryWrapper,
   unwrapRecoveryWrapper,

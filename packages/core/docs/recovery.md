@@ -1,17 +1,17 @@
 # Recovery phrases
 
 Use a recovery phrase to restore the existing portable key for a mesh when a
-device no longer has its local credential record. Your application generates,
-displays, and validates the phrase; Interocitor treats it as opaque text and
-never sends it to the remote.
+device no longer has its local credential record. Generate a phrase with
+`generateRecoveryPhrase()`, then have your application display it and confirm
+that the user recorded it. The phrase stays on the client.
 
 Recovery is optional for portable-key meshes. It does not
 change row, snapshot, or file ciphertext: the recovery wrapper contains an
 encrypted copy of the portable mesh key and connection details.
 
 The TypeScript snippets on this page are partial application flows. Storage
-login, UI, local-store construction, and application-specific phrase
-generation remain application responsibilities and are outside the snippets.
+login, UI, and local-store construction remain application responsibilities
+and are outside the snippets.
 
 ## Create a recovery wrapper
 
@@ -21,10 +21,13 @@ a password manager or on paper. Do not log it or upload it. Generate a new
 phrase for every mesh and every replacement wrapper.
 
 ```ts
-import { createRecoveryWrapper, publishRecoveryWrapper } from "@interocitor/core";
+import {
+  generateRecoveryPhrase,
+  createRecoveryWrapper,
+  publishRecoveryWrapper,
+} from "@interocitor/core";
 
-// Generate and show this in application code.
-const phrase = phraseGeneratedByYourApp;
+const phrase = generateRecoveryPhrase();
 const portableKey = keySource.getPortableKey();
 const meshId = db.getMeshId();
 if (!portableKey || !meshId) throw new Error("Connect the mesh before enabling recovery");
@@ -43,10 +46,16 @@ file at `/.interocitor/recovery/<opaque-locator>.json`. The locator is derived
 on the client from the recovery phrase; it is not the phrase and reveals no
 mesh ID.
 
-Interocitor accepts any non-empty phrase after Unicode/whitespace
-normalization. The application must generate and validate a high-entropy
-format; for example, a 12-word BIP-39 phrase represents 128 bits plus its
-checksum. Do not accept user-chosen words.
+`generateRecoveryPhrase()` returns 24 English BIP-39 words encoding 256 bits
+of randomness plus a checksum. `validateRecoveryPhrase(phrase)` checks that
+format and checksum after Unicode/whitespace normalization. A valid checksum
+checks transcription; the generator supplies randomness. Generate the phrase
+in code instead of asking the user to choose words.
+
+Wrapper creation and restoration accept any non-empty normalized phrase,
+including phrases from applications with their own formats. Apply the
+24-word validator when confirming a generated phrase. During restoration,
+use the format the application originally issued.
 
 The normalized phrase alone determines the locator. It is not namespaced by
 `meshId`, `remotePath`, or wrapper salt. Reusing a phrase in the same adapter

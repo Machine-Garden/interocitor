@@ -14,6 +14,7 @@
  *   — wrapper shape, publication, lookup, restoration, and deletion.
  */
 
+export { generateRecoveryPhrase, validateRecoveryPhrase } from "./recovery-phrase.ts";
 import { base64UrlToBytes, bytesToBase64Url } from "./base64.ts";
 import { asBufferSource } from "./bytes.ts";
 import type { StorageAdapter } from "../core/types.ts";

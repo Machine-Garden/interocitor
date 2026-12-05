@@ -82,13 +82,17 @@
     "access": "public"
   },
   "scripts": {
-    "build": "rm -rf ./dist && tsc -p tsconfig.json",
+    "build": "rm -rf ./dist && tsc -p tsconfig.json && esbuild src/crypto/recovery-phrase.ts --bundle --platform=browser --format=esm --target=es2020 --outdir=dist/crypto",
     "validate": "node ./dist/index.js",
     "test:unit": "yarn build && node --test tests/*.test.mjs",
     "test:e2e": "yarn build && playwright test -c ./playwright.config.ts"
   },
+  "dependencies": {
+    "@scure/bip39": "2.4.0"
+  },
   "devDependencies": {
     "@playwright/test": "^1.54.2",
+    "esbuild": "0.28.2",
     "typescript": "^6.0.0"
   },
   "engines": {

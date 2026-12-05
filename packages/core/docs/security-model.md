@@ -72,6 +72,18 @@ What this gives you:
   ciphertext fail to decrypt and trigger a `decode:error` →
   `remote:poisoned` flow.
 
+## Device-local credential wrapping
+
+The browser package can persist a non-extractable AES-256 key in IndexedDB
+through `IndexedDbEnvelopeKeyProvider` and use it to wrap the portable mesh
+credential. Each browser has an independent wrapping key. Pairing transfers
+the mesh credential, which the recipient stores under its own local key.
+Raw WebCrypto export of the local key is disabled. Browser and OS storage
+controls determine its resistance to copied profiles or device compromise.
+Origin code with access to the key can decrypt the credential envelope and
+read the portable mesh key. Local row storage retains its separate plaintext
+boundary. See [device key custody](../../web/docs/indexeddb-envelope-key.md).
+
 ## What encryption does not protect
 
 The crypto is end‑to‑end at the row/change, snapshot, and durable-file payload

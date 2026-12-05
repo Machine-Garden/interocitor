@@ -46,6 +46,30 @@ handling.
 Mailbox adapters such as WebDAV, Google Drive, and Cloudflare live in
 `@interocitor/core`. Browser runtime choices live here.
 
+## Keep a device wrapping key in IndexedDB
+
+Use a non-extractable local key to protect this browser's mesh credential
+record across reloads. Every enrolled browser can hold the same mesh
+credential through its own local envelope. The following partial setup assumes
+the host has authorized enrollment and will supply the credential record.
+
+```ts
+import { IndexedDbEnvelopeKeyProvider, createWebCredentialStore } from "@interocitor/web";
+
+const namespace = "family-mesh";
+const deviceKey = new IndexedDbEnvelopeKeyProvider(namespace);
+await deviceKey.provision();
+const credentials = createWebCredentialStore(namespace, {
+  envelope: { storage: "localStorage", keyProvider: deviceKey },
+});
+```
+
+On ordinary startup, construct the provider and store without calling
+`provision()`, then load credentials. A missing key requires recovery or
+pairing. The provider has no user-verification prompt, and origin code can use
+its key. See [IndexedDB device envelope keys](docs/indexeddb-envelope-key.md)
+for storage, API and failure behavior.
+
 ## Build a display-only reader
 
 Use core's `InterocitorReader` with an IndexedDB store for a browser or TV

@@ -30,7 +30,7 @@ export default defineConfig({
     },
     {
       name: "webkit-indexeddb",
-      testMatch: /(?:.*local-store.*|pairing-replacement)\.spec\.ts/,
+      testMatch: /(?:.*local-store.*|pairing-replacement|indexeddb-envelope-key)\.spec\.ts/,
       use: { ...devices["Desktop Safari"] },
     },
   ],

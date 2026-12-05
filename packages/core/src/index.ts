@@ -124,6 +124,11 @@ export {
   type SignedClaims,
   type SignTokenOptions,
   type VerifyTokenOptions,
+  type SigningAlgorithm,
+  type SigningKey,
+  type SigningKeyPair,
+  type PostQuantumSigningKey,
+  type GenerateSigningKeypairOptions,
 } from "./crypto/signing.ts";
 export {
   generateRecoveryPhrase,

@@ -16,8 +16,10 @@ from the pairing channel (ML-KEM key establishment). Signed payloads are **not
 secret** — they are _trustworthy_. Anyone holding the public key can read and
 verify them.
 
-- Algorithm: **ECDSA P-256 / SHA-256** (ES256), fixed. No algorithm
-  negotiation, so a token cannot be downgraded.
+- New key pairs use **ML-DSA-87**. The trusted verification key selects the
+  algorithm. Tokens carry no algorithm negotiation.
+- Select `{ algorithm: "ES256" }` when generating a classical key pair.
+  Existing ES256 public/private exports and signed records remain supported.
 - Import path: `@interocitor/core/crypto/signing` (also re-exported from the
   package root, `@interocitor/core`).
 
@@ -34,13 +36,30 @@ import {
 
 const { privateKey, publicKey } = await generateSigningKeypair();
 
-const pub = await exportPublicKey(publicKey); // base64url SPKI — safe to publish
-const priv = await exportPrivateKey(privateKey); // base64url PKCS#8 — keep secret
+const pub = await exportPublicKey(publicKey);
+const priv = await exportPrivateKey(privateKey);
 ```
 
-Public keys are SPKI; private keys are PKCS#8. Both round-trip through the
-matching `import*` function. Treat the private key like the mesh passphrase:
-custody is the caller's responsibility.
+`pub` can be distributed through a trusted channel. Keep `priv` secret in an
+application-owned credential store. Both round-trip through the matching
+`import*` function. The snippets on this page show partial application flows
+with key custody and trust establishment supplied by the host.
+
+ML-DSA exports use `ic-signing:v1:ML-DSA-87:public:<base64url>` or
+`ic-signing:v1:ML-DSA-87:private:<base64url>`. Public material is 2,592 bytes,
+private material is 4,896 bytes, and signatures are 4,627 bytes. These sizes
+matter for request header limits, stored tokens and passkey blob capacity.
+ES256 public exports are base64url SPKI and private exports are base64url
+PKCS8. Unknown versioned key formats and wrong key kinds are rejected.
+
+`generateSigningKeypair(options?)` returns `SigningKeyPair`. Its `SigningKey`
+members are opaque ML-DSA handles or Web Crypto keys for ES256. ML-DSA handles
+keep their byte material outside ordinary object serialization and support
+explicit export. The JavaScript implementation provides process-memory
+custody, with no hardware-backed or non-extractability guarantee. Pass an
+exported key through the matching importer when moving it across realms or
+persisting it. Code running in the authorized endpoint can still sign or
+export a private key it holds.
 
 In browser apps, `@interocitor/web` can hold that exported private-key blob
 behind a WebAuthn ceremony via `WebAuthnBlobStore` when signing should require
@@ -52,11 +71,15 @@ biometric or passkey confirmation.
 import { sign, verify } from "@interocitor/core/crypto/signing";
 
 const data = new TextEncoder().encode("chore-42:approved");
-const signature = await sign(privateKey, data); // base64url, P-1363 r||s
+const signature = await sign(privateKey, data);
 const ok = await verify(publicKey, data, signature); // boolean
 ```
 
 `verify` returns `false` (never throws) on a bad signature or malformed input.
+The signature bytes are ML-DSA-87 for an ML-DSA key and 64-byte P-1363
+`r || s` for ES256. Verification uses the supplied trusted key's algorithm
+and rejects cross-algorithm attempts. Choose trusted keys through application
+policy before verifying a token.
 
 ## Tokens (JWT-shaped, on our terms)
 
@@ -81,6 +104,12 @@ const record = await verifyToken(publicKey, token);
   invalid, the token is malformed, or it has expired. Expiry checking is on by
   default; disable with `{ checkExpiry: false }` or allow skew with
   `{ toleranceSeconds }`.
+
+Claims must decode to a JSON object. An `exp` member must be a finite number
+when present. Importing an existing ES256 public key preserves its algorithm
+and verifies its existing tokens. A new ML-DSA key needs its own trusted
+distribution and issuance policy. This API changes neither Worker grant
+authentication nor mesh-content encryption.
 
 ## Where this fits
 

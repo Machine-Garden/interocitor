@@ -117,6 +117,77 @@ test("opaque ML-DSA handles can cross copies of the signing module", async () =>
   assert.equal(await copy.verify(keys.publicKey, message, signature), true);
 });
 
+test("ML-DSA handles keep no global registry and cannot be rebound", async () => {
+  assert.equal(globalThis[Symbol.for("interocitor.core.crypto.ml-dsa-handles.v1")], undefined);
+  const victim = await generateSigningKeypair();
+  const attacker = await generateSigningKeypair();
+  const forged = await signToken(attacker.privateKey, { sub: "admin" });
+  const material = Symbol.for("interocitor.core.crypto.ml-dsa-material.v1");
+  const attackerBytes = Buffer.from(
+    (await exportPublicKey(attacker.publicKey)).split(":").at(-1),
+    "base64url",
+  );
+  assert.throws(() => {
+    victim.publicKey[material] = attackerBytes;
+  }, TypeError);
+  assert.throws(
+    () => Object.defineProperty(victim.publicKey, material, { value: attackerBytes }),
+    TypeError,
+  );
+  const leaked = victim.publicKey[material];
+  leaked.set(attackerBytes);
+  assert.notDeepEqual(victim.publicKey[material], attackerBytes);
+  assert.equal(await verifyToken(victim.publicKey, forged), null);
+  const original = await signToken(victim.privateKey, { sub: "device" });
+  assert.equal((await verifyToken(victim.publicKey, original)).sub, "device");
+});
+
+test("a pre-installed registry captures no ML-DSA key material", async () => {
+  const captured = [];
+  class Capturing extends WeakMap {
+    set(key, value) {
+      captured.push(value);
+      return super.set(key, value);
+    }
+  }
+  globalThis[Symbol.for("interocitor.core.crypto.ml-dsa-handles.v1")] = new Capturing();
+  try {
+    const copy = await import("../dist/crypto/signing.js?preinstalled-registry");
+    const keys = await copy.generateSigningKeypair();
+    await copy.importPrivateKey(await copy.exportPrivateKey(keys.privateKey));
+    assert.equal(captured.length, 0);
+  } finally {
+    delete globalThis[Symbol.for("interocitor.core.crypto.ml-dsa-handles.v1")];
+  }
+});
+
+test("ML-DSA handles serialize to metadata and clone to dead handles", async () => {
+  const keys = await generateSigningKeypair();
+  assert.deepEqual(JSON.parse(JSON.stringify(keys.privateKey)), {
+    algorithm: "ML-DSA-87",
+    type: "private",
+  });
+  const clone = structuredClone(keys.privateKey);
+  assert.deepEqual(clone, { algorithm: "ML-DSA-87", type: "private" });
+  await assert.rejects(() => sign(clone, message), /Invalid private signing key/);
+  const material = Symbol.for("interocitor.core.crypto.ml-dsa-material.v1");
+  // A polluted prototype must not revive a cloned handle.
+  // oxlint-disable-next-line no-extend-native
+  Object.prototype[material] = new Uint8Array(4896);
+  try {
+    await assert.rejects(() => sign(clone, message), /Invalid private signing key/);
+  } finally {
+    delete Object.prototype[material];
+  }
+});
+
+test("importers reject non-string input with a format error", async () => {
+  for (const value of [undefined, null, 42, {}]) {
+    await assert.rejects(() => importPublicKey(value), /Unsupported signing key format/);
+    await assert.rejects(() => importPrivateKey(value), /Unsupported signing key format/);
+  }
+});
+
 test(
   "ML-DSA-87 signatures interoperate with native Node crypto",
   { skip: typeof nativeCrypto.encapsulate !== "function" },

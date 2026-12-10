@@ -119,9 +119,10 @@ The stored blob can be a JSON bundle that contains:
 - the private-key string returned by `exportPrivateKey`;
 - the matching string returned by `exportPublicKey`.
 
-New signing bundles use ML-DSA-87. Check the browser/authenticator blob-size
-limit before enrollment, since the private-key export is larger than an ES256
-export. See [Signing](../../core/docs/signing.md) for key formats and sizes.
+This bundle generates ES256 keys explicitly. WebAuthn `largeBlob` capacity can
+be as small as 1,024 bytes and is often only a few KB, while an ML-DSA-87 bundle
+is about 10 KB of JSON. ML-DSA exports need larger storage. See
+[Signing](../../core/docs/signing.md) for key formats and sizes.
 
 The application then loads the bundle only when it needs to sign:
 
@@ -141,10 +142,10 @@ let publicKey;
 
 if (stored) {
   const bundle = JSON.parse(new TextDecoder().decode(stored));
-  privateKey = await importPrivateKey(bundle.exportedPrivateKey);
-  publicKey = await importPublicKey(bundle.exportedPublicKey);
+  privateKey = await importPrivateKey(bundle.exportedPrivateKey ?? bundle.privateKeyPkcs8);
+  publicKey = await importPublicKey(bundle.exportedPublicKey ?? bundle.publicKeySpki);
 } else {
-  const created = await generateSigningKeypair();
+  const created = await generateSigningKeypair({ algorithm: "ES256" });
   privateKey = created.privateKey;
   publicKey = created.publicKey;
   await signerStore.save(

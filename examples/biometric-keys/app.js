@@ -109,7 +109,9 @@ async function loadOrCreateSigningBundle() {
     };
   }
 
-  const { privateKey, publicKey } = await generateSigningKeypair();
+  // WebAuthn largeBlob may hold only 1 KiB (often a few KiB). An ML-DSA-87
+  // bundle is about 10 KB of JSON, so ML-DSA exports need larger storage.
+  const { privateKey, publicKey } = await generateSigningKeypair({ algorithm: "ES256" });
   const bundle = {
     exportedPrivateKey: await exportPrivateKey(privateKey),
     exportedPublicKey: await exportPublicKey(publicKey),

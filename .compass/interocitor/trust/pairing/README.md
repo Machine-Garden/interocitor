@@ -40,7 +40,8 @@ required capability must fail closed rather than be dropped in decoding.
 
 ## Implementation coordinates
 
-- `packages/core/src/handshake/channel.ts` — ephemeral ECDH over a relay, and the
+- `packages/core/src/handshake/channel.ts` — ephemeral ML-KEM-1024 (or opt-in ECDH P-256) over a
+  relay, and the
   generator/scanner roles
 - `packages/core/src/handshake/{qr,qr-public,handshake-id}.ts` — the offer's two
   intents and its encoding

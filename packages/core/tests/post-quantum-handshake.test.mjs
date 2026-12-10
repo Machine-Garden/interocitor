@@ -96,6 +96,20 @@ test("ML-KEM invitations fit a compact QR and pair URL without including mesh cr
   assert.throws(() => decodeQRPayload(`${share.qrEncoded}.extra`), /Invalid/);
 });
 
+test("malformed pq3 metadata throws the documented decode error", () => {
+  const pub = "A".repeat(16);
+  for (const metadata of [
+    "!!",
+    Buffer.from("{").toString("base64url"),
+    Buffer.from("null").toString("base64url"),
+    Buffer.from(JSON.stringify({ suite: "ML-KEM-1024", intent: "bogus" })).toString("base64url"),
+  ]) {
+    assert.throws(() => decodeQRPayload(`pq3.${metadata}.${pub}`), {
+      message: "Invalid handshake QR payload",
+    });
+  }
+});
+
 test("classical invitations require scanner opt-in and remain usable with existing meshes", async () => {
   const adapter = new MemoryAdapter();
   const share = await generateShareQR({
@@ -193,7 +207,7 @@ test("expired invitations and malformed public keys perform no relay writes", as
   const adapter = new MemoryAdapter();
   const share = await generateShareQR({ adapter, relayBase: "/relay", ...credentials, ...timing });
   for (const payload of [
-    { ...share.qrPayload, expiresAt: Date.now() - 1 },
+    { ...share.qrPayload, expiresAt: Date.now() - 61_000 },
     { ...share.qrPayload, generatorPub: "invalid" },
   ]) {
     await assert.rejects(() =>
@@ -254,18 +268,85 @@ test("a delayed scanner hello cannot initiate credential publication after expir
     intent: "join",
   };
   const write = adapter.writeFile.bind(adapter);
+  const now = Date.now;
   adapter.writeFile = async (path, data) => {
-    if (path.endsWith("scanner-pub.json")) await delay(120);
+    if (path.endsWith("scanner-pub.json")) {
+      await delay(120);
+      // Also exceed the scanner's clock-skew allowance.
+      Date.now = () => now() + 61_000;
+    }
     return write(path, data);
   };
+  try {
+    await assert.rejects(
+      () => runScannerHandshake(adapter, payload, credentials, "/relay", timing),
+      /expired/,
+    );
+  } finally {
+    Date.now = now;
+  }
+  await delay(5);
+  assert.deepEqual(adapter.dump(), {});
+});
+
+test("a scanner clock running ahead within the allowance still pairs", async () => {
+  const adapter = new MemoryAdapter();
+  const share = await generateShareQR({ adapter, relayBase: "/relay", ...credentials, ...timing });
+  const now = Date.now;
+  Date.now = () => now() + 30_000;
+  let scanner;
+  try {
+    // The scanner checks expiry synchronously before its first await.
+    scanner = runScannerHandshake(adapter, share.qrPayload, null, "/relay", timing);
+  } finally {
+    Date.now = now;
+  }
+  const [, received] = await Promise.all([share.complete(), scanner]);
+  assert.deepEqual(received, credentials);
+});
+
+test("an authentic envelope read across the deadline is accepted", async () => {
+  const adapter = new MemoryAdapter();
+  const session = await createGeneratorSession({ timeoutMs: 150 });
+  const payload = {
+    suite: session.suite,
+    expiresAt: session.expiresAt,
+    generatorPub: session.generatorPub,
+    handshakeId: "slow-read",
+    intent: "join",
+  };
+  const read = adapter.readFile.bind(adapter);
+  adapter.readFile = async (path) => {
+    const bytes = await read(path);
+    if (path.endsWith("credentials.json")) await delay(200);
+    return bytes;
+  };
+  const [received] = await Promise.all([
+    session.complete(adapter, payload.handshakeId, "/relay", "join", null, timing),
+    runScannerHandshake(adapter, payload, credentials, "/relay", timing),
+  ]);
+  assert.deepEqual(received, credentials);
+  await delay(5);
+  assert.deepEqual(adapter.dump(), {});
+});
+
+test("a failed handshake removes its published relay files", async () => {
+  const adapter = new MemoryAdapter();
+  const session = await createGeneratorSession();
+  const payload = {
+    suite: session.suite,
+    expiresAt: session.expiresAt,
+    generatorPub: session.generatorPub,
+    handshakeId: "abandoned",
+    intent: "share",
+  };
   await assert.rejects(
-    () => runScannerHandshake(adapter, payload, credentials, "/relay", timing),
-    /expired/,
+    () =>
+      runScannerHandshake(adapter, payload, null, "/relay", { pollIntervalMs: 1, timeoutMs: 50 }),
+    /timed out/,
   );
-  assert.equal(
-    Object.keys(adapter.dump()).some((path) => path.endsWith("credentials.json")),
-    false,
-  );
+  await delay(5);
+  assert.deepEqual(adapter.dump(), {});
 });
 
 test("unsupported required capabilities reject before sending a hello or credentials", async () => {

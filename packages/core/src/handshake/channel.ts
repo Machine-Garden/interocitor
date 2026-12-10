@@ -549,6 +549,12 @@ async function derivePostQuantumWrappingKey(
   }
 }
 
+/**
+ * Tolerated scanner clock lead over the generator's clock when checking
+ * `expiresAt` before publication. The generator enforces its own deadline.
+ */
+const PAIRING_CLOCK_SKEW_MS = 60_000;
+
 /** Create a single-use post-quantum pairing session, or explicitly select classical pairing. */
 export async function createGeneratorSession(
   options: GeneratorSessionOptions = {},
@@ -576,6 +582,7 @@ export async function createGeneratorSession(
     async complete(adapter, handshakeId, relayBase, intent, ownCredentials, channelOptions = {}) {
       if (consumed) throw new Error("Pairing session has already been consumed");
       consumed = true;
+      let relayPathsToClean: ReturnType<typeof relayPaths> | null = null;
       try {
         const payload = snapshotHandshakeQRPayload({
           suite: "ML-KEM-1024",
@@ -616,6 +623,7 @@ export async function createGeneratorSession(
           interval,
           deadline - Date.now(),
         );
+        relayPathsToClean = paths;
         const transcript = postQuantumTranscript(payload, hello.cipherText, hello.capabilities);
         const secret = ml_kem1024.decapsulate(decodeKemValue(hello.cipherText), secretKey);
         const wrappingKey = await derivePostQuantumWrappingKey(secret, transcript);
@@ -624,6 +632,8 @@ export async function createGeneratorSession(
           const envelope = await encryptCredentials(wrappingKey, credentials!, transcript, 3);
           if (Date.now() >= deadline) throw new Error("Pairing invitation has expired");
           await relayWrite(adapter, paths.credentials, envelope);
+          // The scanner deletes the relay files after reading.
+          relayPathsToClean = null;
           return null;
         }
         const envelope = await pollFor(
@@ -631,12 +641,12 @@ export async function createGeneratorSession(
           interval,
           deadline - Date.now(),
         );
-        const received = await decryptCredentials(wrappingKey, envelope, transcript, 3);
-        if (Date.now() >= deadline) throw new Error("Pairing invitation has expired");
-        relayCleanup(adapter, paths).catch(() => {});
-        return received;
+        // Expiry bounds publication; an authentic envelope already read is accepted.
+        return await decryptCredentials(wrappingKey, envelope, transcript, 3);
       } finally {
         secretKey.fill(0);
+        // Best-effort: never wait for or fail on relay deletion.
+        if (relayPathsToClean) relayCleanup(adapter, relayPathsToClean).catch(() => {});
       }
     },
   };
@@ -658,7 +668,11 @@ export async function runScannerHandshake(
   }
   const credentials =
     stable.intent === "join" ? snapshotHandshakeCredentials(ownCredentials) : null;
-  const deadline = Math.min(stable.expiresAt!, Date.now() + (options.timeoutMs ?? 120_000));
+  // expiresAt is on the generator's clock; the generator enforces it exactly.
+  const deadline = Math.min(
+    stable.expiresAt! + PAIRING_CLOCK_SKEW_MS,
+    Date.now() + (options.timeoutMs ?? 120_000),
+  );
   if (Date.now() >= deadline) throw new Error("Pairing invitation has expired");
   const paths = relayPaths(stable.handshakeId, relayBase);
   const generatorCapabilities = normalizePairingCapabilities(stable.capabilities);
@@ -670,30 +684,36 @@ export async function runScannerHandshake(
   const transcript = postQuantumTranscript(stable, encoded, scannerProfile);
   const wrappingKey = await derivePostQuantumWrappingKey(sharedSecret, transcript);
   if (Date.now() >= deadline) throw new Error("Pairing invitation has expired");
-  await relayWrite(
-    adapter,
-    paths.scannerPub,
-    JSON.stringify({
-      v: 3,
-      suite: "ML-KEM-1024",
-      cipherText: encoded,
-      capabilities: scannerProfile,
-    }),
-  );
-  if (stable.intent === "join") {
-    if (Date.now() >= deadline) throw new Error("Pairing invitation has expired");
-    const envelope = await encryptCredentials(wrappingKey, credentials!, transcript, 3);
-    if (Date.now() >= deadline) throw new Error("Pairing invitation has expired");
-    await relayWrite(adapter, paths.credentials, envelope);
-    return null;
+  let cleanRelay = true;
+  try {
+    await relayWrite(
+      adapter,
+      paths.scannerPub,
+      JSON.stringify({
+        v: 3,
+        suite: "ML-KEM-1024",
+        cipherText: encoded,
+        capabilities: scannerProfile,
+      }),
+    );
+    if (stable.intent === "join") {
+      if (Date.now() >= deadline) throw new Error("Pairing invitation has expired");
+      const envelope = await encryptCredentials(wrappingKey, credentials!, transcript, 3);
+      if (Date.now() >= deadline) throw new Error("Pairing invitation has expired");
+      await relayWrite(adapter, paths.credentials, envelope);
+      // The generator deletes the relay files after reading.
+      cleanRelay = false;
+      return null;
+    }
+    const envelope = await pollFor(
+      () => relayRead(adapter, paths.credentials),
+      options.pollIntervalMs ?? 2000,
+      deadline - Date.now(),
+    );
+    // Expiry bounds publication; an authentic envelope already read is accepted.
+    return await decryptCredentials(wrappingKey, envelope, transcript, 3);
+  } finally {
+    // Best-effort: never wait for or fail on relay deletion.
+    if (cleanRelay) relayCleanup(adapter, paths).catch(() => {});
   }
-  const envelope = await pollFor(
-    () => relayRead(adapter, paths.credentials),
-    options.pollIntervalMs ?? 2000,
-    deadline - Date.now(),
-  );
-  const received = await decryptCredentials(wrappingKey, envelope, transcript, 3);
-  if (Date.now() >= deadline) throw new Error("Pairing invitation has expired");
-  relayCleanup(adapter, paths).catch(() => {});
-  return received;
 }

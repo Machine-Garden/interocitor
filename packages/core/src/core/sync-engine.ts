@@ -63,6 +63,7 @@ import {
   meshCopyFileReferences,
   meshCopyJson,
   meshCopyRows,
+  meshCopyStoreJson,
   type MeshCopyOptions,
   type MeshCopyResult,
 } from "./mesh-copy.ts";
@@ -4168,9 +4169,17 @@ export class Interocitor<
             )
               throw new Error("Destination rows changed during migration");
           }
+          const sourceStores = new Map(connectedStores.map((entry) => [entry.id, entry]));
+          for (const entry of await destination.connectedStores.list()) {
+            const source = sourceStores.get(entry.id);
+            if (!source || meshCopyStoreJson(entry) !== meshCopyStoreJson(source))
+              throw new Error(`Destination connected store changed during migration: ${entry.id}`);
+          }
         } else {
           if ((await destination.local.getAllRows()).length > 0)
             throw new Error("Destination already contains rows");
+          if ((await destination.connectedStores.list()).length > 0)
+            throw new Error("Destination already contains connected stores");
           for (const { reference } of files) {
             if (await destination.getFileMetadata(reference.path))
               throw new Error(`Destination already contains file ${reference.path}`);
@@ -4188,7 +4197,11 @@ export class Interocitor<
             const opened = await this.openFile(reference);
             const bytes = await opened.open(seal?.key);
             await destination.putFile(reference.path, bytes, reference.contentType, seal);
-          } else if (existing.digest !== reference.digest || existing.taint !== reference.taint) {
+          } else if (
+            existing.digest !== reference.digest ||
+            existing.taint !== reference.taint ||
+            (existing.contentType || undefined) !== reference.contentType
+          ) {
             throw new Error(`Destination file changed during migration: ${reference.path}`);
           }
           await (await destination.openFile(reference)).open(seal?.key);
@@ -4204,12 +4217,14 @@ export class Interocitor<
             throw new Error(`Destination row changed during migration: ${table}/${row.rowId}`);
           }
           if (!existing || checkpoint?.complete !== true) {
-            await destination.putNow(table, row.rowId, values, row.owner);
+            await destination.putNow(table, row.rowId, values);
             await destination.flushPendingBatch();
           }
         }
-        for (const credentials of connectedStores)
-          await destination.connectedStores.put(credentials);
+        for (const credentials of connectedStores) {
+          if (!(await destination.connectedStores.get(credentials.id)))
+            await destination.connectedStores.put(credentials);
+        }
       });
       await destination.flush();
       if ((await destination.local.outboxSize()) || (await destination.local.peekPendingBatch()))

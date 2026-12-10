@@ -1,5 +1,6 @@
 // compass: interocitor.mailbox-sync.sync-lifecycle
 
+import type { ConnectedStoreCredentials } from "./connected-stores.ts";
 import type { FileRef, Row } from "./types.ts";
 import { cleanFilePath } from "./stored-file.ts";
 import { rowToTyped } from "./table.ts";
@@ -18,16 +19,18 @@ export interface MeshCopyResult {
   files: number;
 }
 
-/** @internal Current live state, excluding CRDT clocks and local-cache metadata. */
+/**
+ * @internal Current live state, excluding CRDT clocks and local-cache metadata.
+ * Rows without a clocked column publish no change and never replicate, so they are skipped.
+ */
 export function meshCopyRows(
   rows: readonly Row[],
-): { table: string; rowId: string; owner?: string; values: Record<string, unknown> }[] {
+): { table: string; rowId: string; values: Record<string, unknown> }[] {
   const live = rows
-    .filter((row) => !row._meta.deleted)
+    .filter((row) => !row._meta.deleted && Object.values(row.payload).some((entry) => entry?.hlc))
     .map((row) => ({
       table: row._meta.table,
       rowId: row._meta.rowId,
-      owner: row._meta.owner,
       values: rowToTyped<Record<string, unknown>>(row),
     }));
   // eslint-disable-next-line unicorn/no-array-sort -- ES2022 runtime support.
@@ -47,6 +50,12 @@ export function meshCopyJson(value: unknown): string {
     const keys = Object.keys(item).sort();
     return Object.fromEntries(keys.map((key) => [key, item[key]]));
   });
+}
+
+/** @internal Compare connected-store entries without registry timestamps. */
+export function meshCopyStoreJson(entry: ConnectedStoreCredentials): string {
+  const { createdAt: _createdAt, updatedAt: _updatedAt, ...credentials } = entry;
+  return meshCopyJson(credentials);
 }
 
 /** @internal Find same-mesh file references in nested row values. */

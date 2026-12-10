@@ -244,3 +244,67 @@ test("simultaneous copy calls serialize and preserve the same result", async (t)
   assert.deepEqual(first, second);
   assert.equal((await destination.db.table("notes").query()).length, 1);
 });
+
+test("live rows without published columns are skipped like ordinary replication", async (t) => {
+  const { source, destination } = await pair(t);
+  await source.db.table("notes").put("empty", {});
+  await source.db.table("notes").put("n", { text: "copied" });
+  const result = await source.db.copyToNewMesh(destination.db);
+  assert.equal(result.rows, 1);
+  assert.equal(await destination.db.table("notes").row("empty"), undefined);
+  assert.equal((await destination.db.table("notes").row("n")).text, "copied");
+});
+
+test("existing destination connected stores are preserved and reject the copy", async (t) => {
+  const { source, destination } = await pair(t);
+  await source.db.table("notes").put("n", { text: "source" });
+  const child = { id: "child", remotePath: "/child", encrypted: true, dbName: "child-cache" };
+  await source.db.connectedStores.put({ ...child, passphrase: "source-child" });
+  await destination.db.connectedStores.put({ ...child, passphrase: "destination-child" });
+  await assert.rejects(
+    () => source.db.copyToNewMesh(destination.db),
+    /already contains connected stores/,
+  );
+  assert.equal(await destination.localStore.getMeta("interocitor:mesh-copy:v1"), undefined);
+  assert.equal((await destination.db.connectedStores.get("child")).passphrase, "destination-child");
+});
+
+test("conflicting destination connected stores reject a partial-copy retry without overwriting", async (t) => {
+  const { source, destination } = await pair(t);
+  const ref = toFileRef("document", await source.db.putFile("document", "original"));
+  await source.db.table("notes").put("n", { ref });
+  const child = { id: "child", remotePath: "/child", encrypted: true, dbName: "child-cache" };
+  await source.db.connectedStores.put({ ...child, passphrase: "source-child" });
+  const put = destination.adapter.putStoredFile.bind(destination.adapter);
+  destination.adapter.putStoredFile = async () => {
+    throw new Error("interrupted");
+  };
+  await assert.rejects(() => source.db.copyToNewMesh(destination.db), /interrupted/);
+  destination.adapter.putStoredFile = put;
+  await destination.db.connectedStores.put({ ...child, passphrase: "destination-child" });
+  await assert.rejects(
+    () => source.db.copyToNewMesh(destination.db),
+    /Destination connected store changed/,
+  );
+  assert.equal((await destination.db.connectedStores.get("child")).passphrase, "destination-child");
+  await destination.db.connectedStores.put({ ...child, passphrase: "source-child" });
+  assert.equal((await source.db.copyToNewMesh(destination.db)).rows, 1);
+});
+
+test("a reused destination file must keep the source content type", async (t) => {
+  const { source, destination } = await pair(t);
+  const ref = toFileRef("document", await source.db.putFile("document", "same", "text/plain"));
+  await source.db.table("notes").put("n", { ref });
+  const write = destination.adapter.writeFile.bind(destination.adapter);
+  destination.adapter.writeFile = async (path, data) => {
+    if (path.includes("/changes/")) throw new Error("interrupted publish");
+    return write(path, data);
+  };
+  await assert.rejects(() => source.db.copyToNewMesh(destination.db), /interrupted publish/);
+  destination.adapter.writeFile = write;
+  await destination.db.putFile("document", "same", "application/octet-stream");
+  await assert.rejects(
+    () => source.db.copyToNewMesh(destination.db),
+    /Destination file changed during migration/,
+  );
+});

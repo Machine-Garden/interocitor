@@ -18,7 +18,8 @@ Create the destination with a new remote namespace, a separate local store and
 credential namespace, a newly generated AES-256 key, and the same application
 schema as the source. Connect both endpoints. The operation rejects equal mesh
 identities, shared local-store instances, reused keys, mismatched schema
-versions, an unencrypted endpoint and unrelated destination rows. A local
+versions, an unencrypted endpoint, and unrelated destination rows or
+connected-store entries. A local
 wrapping-key change alone leaves the mesh content key in place.
 
 ## Copy and verify
@@ -53,15 +54,34 @@ including nested objects and arrays. Supply paths for additional durable files
 through `filePaths`. Hidden remote object names cannot reveal those application
 paths, so keep an application inventory of files outside the row graph.
 
+Discovery is shape-based. Any nested object with a string `path`, a 64-digit
+lowercase hex `digest` and a non-negative integer `size` is treated as a file
+reference, whether or not the application meant it as one. Each discovered
+path must exist in the source with that digest and size, otherwise the copy
+rejects with `Source file changed or is missing` before destination writes.
+Stale references, such as a row still pointing at an earlier version of an
+overwritten path, and application values with the same shape fail the same way.
+Repair or remove those values in the source, or rename their fields, before
+copying.
+
 `resolveSealKey(taint, path)` returns the existing extra key for a sealed file.
 Seals and their labels are preserved. Missing keys reject the operation. File
 copying uses the direct remote file APIs and requires network availability.
 
 The snapshot includes live rows from the copying replica, including its queued
-local edits. Deleted rows remain in the source history. The destination receives
-new CRDT writes with the same row IDs and payload values. Connected-store
-entries are copied into its local credential registry. The operation leaves
-application schema transformations to the application.
+local edits. Deleted rows remain in the source history. Rows with no columns,
+such as `put(id, {})`, publish nothing to the source mesh and are skipped. The
+destination receives new CRDT writes with the same row IDs and payload values,
+authored by the destination device; source row owners and clocks are not
+carried over. Connected-store entries are copied into its local credential
+registry. The operation leaves application schema transformations to the
+application.
+
+Each row is promoted and flushed as its own remote change object. A mesh with N
+live rows costs N change writes during the copy and N change objects in the
+verifying cold replay, so allow for that on slower adapters such as WebDAV or
+Google Drive. Destination [compaction](compaction.md) later folds these objects
+into a snapshot.
 
 Files are opened against their source digest, uploaded to their new hidden
 names, then read back and checked. Rows are flushed and checked through a cold
@@ -75,9 +95,11 @@ pause and cutover coordination.
 Retry the same call with the same source state, file inventory, destination
 local store and seal keys. A destination-local checkpoint binds the operation
 to the source snapshot and both mesh identities. Already copied files are
-read back before being reused. Matching local rows can be republished while
-the copy is incomplete. Conflicting destination data is preserved and rejects
-the retry.
+read back before being reused when their digest, seal label and content type
+match. Matching local rows can be republished while the copy is incomplete.
+Connected-store entries already in the destination must equal the source entry
+apart from registry timestamps. Conflicting destination data is preserved and
+rejects the retry.
 
 If the source changed after an interruption, reconcile it and choose a fresh
 destination for the new snapshot. Retain the source and partial destination

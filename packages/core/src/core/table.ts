@@ -347,7 +347,7 @@ export class RowResult<T extends Record<string, unknown>> implements PromiseLike
   }
 }
 
-function rowToTyped<T extends Record<string, unknown>>(row: Row): T {
+export function rowToTyped<T extends Record<string, unknown>>(row: Row): T {
   // Project payload only. _meta is engine-private; user types never see it.
   const result: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(row.payload)) {

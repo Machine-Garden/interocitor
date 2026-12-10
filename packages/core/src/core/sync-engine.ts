@@ -58,7 +58,15 @@ import type {
 import type { HLC } from "./types.ts";
 import type { RowRef } from "../storage/local-store.ts";
 import { hlcInit, hlcNow, hlcSerialize, hlcParse, hlcCompareStr } from "./hlc.ts";
-import { Table, computeCacheKey } from "./table.ts";
+import { Table, computeCacheKey, rowToTyped } from "./table.ts";
+import {
+  meshCopyFileReferences,
+  meshCopyJson,
+  meshCopyRows,
+  meshCopyStoreJson,
+  type MeshCopyOptions,
+  type MeshCopyResult,
+} from "./mesh-copy.ts";
 import { readColumn } from "./crdt.ts";
 
 // Extracted modules
@@ -90,7 +98,7 @@ import {
   isMeshKeySourceContractError,
   isRemoteAccessError,
 } from "./errors.ts";
-import { expectedFileDigest, fileTargetPath, sha256Hex } from "./file-ref.ts";
+import { expectedFileDigest, fileTargetPath, sha256Hex, toFileRef } from "./file-ref.ts";
 import {
   cleanFilePath,
   decodeStoredFrame,
@@ -4049,6 +4057,223 @@ export class Interocitor<
       };
     }
     return this.connectedStoresApi;
+  }
+
+  /**
+   * Copy current live state to an isolated encrypted mesh with a different key.
+   * Pause application writers before copying and retain the source until cutover.
+   * See ../../docs/mesh-key-migration.md for retries, files and offline devices.
+   */
+  async copyToNewMesh(
+    destination: Interocitor<S>,
+    options: MeshCopyOptions = {},
+  ): Promise<MeshCopyResult> {
+    const filePaths = [...(options.filePaths ?? [])];
+    const resolveSealKey = options.resolveSealKey;
+    if (destination === this || !this.connected || !destination.connected) {
+      throw new Error("Mesh copying requires two connected, distinct endpoints");
+    }
+    if (!this.encryptionKey || !destination.encryptionKey)
+      throw new Error("Both meshes must be encrypted");
+    if (
+      destination.encryptionKey.algorithm.name !== "AES-GCM" ||
+      (destination.encryptionKey.algorithm as AesKeyAlgorithm).length !== 256
+    )
+      throw new Error("Destination must use an AES-256-GCM mesh key");
+    await this.pull();
+    await destination.pull();
+    if (this.remoteAccessError) throw this.remoteAccessError;
+    if (destination.remoteAccessError) throw destination.remoteAccessError;
+    const sourceMeshId = this.manifest!.meshId;
+    const destinationMeshId = destination.manifest!.meshId;
+    if (sourceMeshId === destinationMeshId || this.local === destination.local)
+      throw new Error("Use an isolated destination mesh and local store");
+    if (this.manifest!.schema !== destination.manifest!.schema)
+      throw new Error("Mesh copy schemas must match");
+    const challenge = await encryptBytes(
+      this.encryptionKey,
+      new TextEncoder().encode("interocitor:mesh-copy-key-check:v1"),
+    );
+    let sameKey = false;
+    try {
+      await decryptBytes(destination.encryptionKey, challenge);
+      sameKey = true;
+    } catch {
+      /* Different keys fail authentication. */
+    }
+    if (sameKey) throw new Error("Destination must use a different mesh key");
+
+    const rows = await this.local.withLock(SYNC_STATE_LOCK, async () =>
+      meshCopyRows(await this.local.getAllRows()),
+    );
+    const references = meshCopyFileReferences(rows);
+    for (const rawPath of filePaths) {
+      const path = cleanFilePath(rawPath);
+      const metadata = await this.getFileMetadata(path);
+      if (!metadata) throw new Error(`Source file is missing: ${path}`);
+      const reference = toFileRef(path, metadata);
+      const previous = references.get(path);
+      if (previous && previous.digest !== reference.digest)
+        throw new Error(`Source file changed: ${path}`);
+      references.set(path, reference);
+    }
+    const files: { reference: FileRef; seal?: FileSeal }[] = [];
+    // eslint-disable-next-line unicorn/no-array-sort -- ES2022 runtime support.
+    for (const path of [...references.keys()].sort()) {
+      const expected = references.get(path)!;
+      const metadata = await this.getFileMetadata(path);
+      if (
+        !metadata ||
+        metadata.digest !== expected.digest ||
+        metadata.plaintextSize !== expected.size
+      )
+        throw new Error(`Source file changed or is missing: ${path}`);
+      let seal: FileSeal | undefined;
+      if (metadata.taint) {
+        if (!resolveSealKey) throw new Error(`A seal key is required for ${path}`);
+        seal = { taint: metadata.taint, key: await resolveSealKey(metadata.taint, path) };
+        if (!seal.key) throw new Error(`A seal key is required for ${path}`);
+      }
+      files.push({ reference: toFileRef(path, metadata), seal });
+    }
+    const connectedStores = await this.connectedStores.list();
+    const snapshot = {
+      sourceMeshId,
+      schema: this.manifest!.schema,
+      rows,
+      files: files.map((file) => file.reference),
+      connectedStores,
+    };
+    const digest = await sha256Hex(new TextEncoder().encode(meshCopyJson(snapshot)));
+    const result = { sourceMeshId, destinationMeshId, rows: rows.length, files: files.length };
+    const checkpointKey = "interocitor:mesh-copy:v1";
+    return destination.local.withLock("interocitor:mesh-copy", async () => {
+      await destination.local.withLock(SYNC_STATE_LOCK, async () => {
+        const checkpoint = (await destination.local.getMeta(checkpointKey)) as {
+          digest?: unknown;
+          destinationMeshId?: unknown;
+          complete?: unknown;
+        } | null;
+        if (checkpoint) {
+          if (checkpoint.digest !== digest || checkpoint.destinationMeshId !== destinationMeshId)
+            throw new Error("Migration source changed or the destination belongs to another copy");
+          const expected = new Map(
+            rows.map((row) => [JSON.stringify([row.table, row.rowId]), row.values]),
+          );
+          for (const row of await destination.local.getAllRows()) {
+            const values = expected.get(JSON.stringify([row._meta.table, row._meta.rowId]));
+            if (
+              !values ||
+              row._meta.deleted ||
+              meshCopyJson(rowToTyped(row)) !== meshCopyJson(values)
+            )
+              throw new Error("Destination rows changed during migration");
+          }
+          const sourceStores = new Map(connectedStores.map((entry) => [entry.id, entry]));
+          for (const entry of await destination.connectedStores.list()) {
+            const source = sourceStores.get(entry.id);
+            if (!source || meshCopyStoreJson(entry) !== meshCopyStoreJson(source))
+              throw new Error(`Destination connected store changed during migration: ${entry.id}`);
+          }
+        } else {
+          if ((await destination.local.getAllRows()).length > 0)
+            throw new Error("Destination already contains rows");
+          if ((await destination.connectedStores.list()).length > 0)
+            throw new Error("Destination already contains connected stores");
+          for (const { reference } of files) {
+            if (await destination.getFileMetadata(reference.path))
+              throw new Error(`Destination already contains file ${reference.path}`);
+          }
+          await destination.local.setMeta(checkpointKey, {
+            digest,
+            sourceMeshId,
+            destinationMeshId,
+            complete: false,
+          });
+        }
+        for (const { reference, seal } of files) {
+          const existing = await destination.getFileMetadata(reference.path);
+          if (!existing) {
+            const opened = await this.openFile(reference);
+            const bytes = await opened.open(seal?.key);
+            await destination.putFile(reference.path, bytes, reference.contentType, seal);
+          } else if (
+            existing.digest !== reference.digest ||
+            existing.taint !== reference.taint ||
+            (existing.contentType || undefined) !== reference.contentType
+          ) {
+            throw new Error(`Destination file changed during migration: ${reference.path}`);
+          }
+          await (await destination.openFile(reference)).open(seal?.key);
+        }
+        for (const row of rows) {
+          const table = row.table as keyof S & string;
+          const values = row.values as S[typeof table];
+          const existing = await destination.local.getRow(table, row.rowId);
+          if (
+            existing &&
+            (existing._meta.deleted || meshCopyJson(rowToTyped(existing)) !== meshCopyJson(values))
+          ) {
+            throw new Error(`Destination row changed during migration: ${table}/${row.rowId}`);
+          }
+          if (!existing || checkpoint?.complete !== true) {
+            await destination.putNow(table, row.rowId, values);
+            await destination.flushPendingBatch();
+          }
+        }
+        for (const credentials of connectedStores) {
+          if (!(await destination.connectedStores.get(credentials.id)))
+            await destination.connectedStores.put(credentials);
+        }
+      });
+      await destination.flush();
+      if ((await destination.local.outboxSize()) || (await destination.local.peekPendingBatch()))
+        throw new Error("Destination still has unpublished migration rows");
+      const { InterocitorReader } = await import("./reader.ts");
+      const key = destination.encryptionKey!;
+      const verifier = new InterocitorReader<S>(destination.adapter!, {
+        remotePath: destination.config.remotePath!,
+        schema: destination.schema,
+        keySource: {
+          credentialPersistence: "none",
+          load: async () => ({ encrypted: true, key }),
+          persist: async () => {},
+          clear: async () => {},
+        },
+      });
+      await verifier.readOnce(async (reader) => {
+        for (const row of rows) {
+          const actual = await reader.table(row.table as keyof S & string).row(row.rowId);
+          if (meshCopyJson(actual) !== meshCopyJson(row.values))
+            throw new Error(`Remote row verification failed: ${row.table}/${row.rowId}`);
+        }
+      });
+      await this.pull();
+      if (this.remoteAccessError) throw this.remoteAccessError;
+      const currentRows = await this.local.withLock(SYNC_STATE_LOCK, async () =>
+        meshCopyRows(await this.local.getAllRows()),
+      );
+      if (
+        meshCopyJson(currentRows) !== meshCopyJson(rows) ||
+        meshCopyJson(await this.connectedStores.list()) !== meshCopyJson(connectedStores)
+      )
+        throw new Error("Source changed during migration");
+      for (const { reference } of files) {
+        const current = await this.getFileMetadata(reference.path);
+        if (
+          !current ||
+          meshCopyJson(toFileRef(reference.path, current)) !== meshCopyJson(reference)
+        )
+          throw new Error(`Source file changed during migration: ${reference.path}`);
+      }
+      await destination.local.setMeta(checkpointKey, {
+        digest,
+        sourceMeshId,
+        destinationMeshId,
+        complete: true,
+      });
+      return result;
+    });
   }
 
   getMeshId(): string | undefined {

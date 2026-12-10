@@ -52,7 +52,10 @@ Missing or inaccessible key state raises `CredentialUnavailableError`.
 Malformed records and mismatched envelope requests raise
 `CredentialUnreadableError`. Credential loading propagates these failures and
 preserves the envelope. Recover or pair the browser again, then provision a
-replacement as part of that explicit enrollment flow. Secure randomness and
+replacement as part of that explicit enrollment flow. `provision()` keeps
+rejecting an unreadable record instead of overwriting it, so call `clear()`
+before provisioning a replacement for a malformed key. Enrollment writes use
+strict IndexedDB durability. Secure randomness and
 native CryptoKey persistence must be available in the browser.
 
 The key belongs to the origin and browser profile. Clearing site storage can

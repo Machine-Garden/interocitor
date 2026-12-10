@@ -31,18 +31,22 @@ export class IndexedDbEnvelopeKeyProvider implements CredentialEnvelopeKeyProvid
     private readonly namespace: string,
     options: IndexedDbEnvelopeKeyOptions = {},
   ) {
-    this.databaseName = options.databaseName ?? "interocitor-device-envelope-keys";
+    this.databaseName =
+      options.databaseName ?? "interocitor-device-envelope-keys";
     if (!namespace.trim() || !this.databaseName.trim()) {
-      throw new TypeError("Device key namespace and database name must not be empty");
+      throw new TypeError(
+        "Device key namespace and database name must not be empty",
+      );
     }
   }
 
   /** Explicitly enroll this browser, reusing an existing valid key atomically. */
   async provision(): Promise<void> {
-    const candidate = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
-      "encrypt",
-      "decrypt",
-    ]);
+    const candidate = await crypto.subtle.generateKey(
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt", "decrypt"],
+    );
     await this.access("provision", candidate);
   }
 
@@ -51,7 +55,11 @@ export class IndexedDbEnvelopeKeyProvider implements CredentialEnvelopeKeyProvid
     _purpose: CredentialEnvelopeKeyPurpose = "decrypt",
     request?: CredentialEnvelopeKeyRequest,
   ): Promise<CryptoKey> {
-    if (request && (request.dbName !== this.namespace || request.keyId !== this.envelopeKeyId)) {
+    if (
+      request &&
+      (request.dbName !== this.namespace ||
+        request.keyId !== this.envelopeKeyId)
+    ) {
       throw new CredentialUnreadableError(
         "Device envelope key namespace or identity does not match",
         { namespace: this.namespace },
@@ -84,9 +92,12 @@ export class IndexedDbEnvelopeKeyProvider implements CredentialEnvelopeKeyProvid
       !key.usages.includes("encrypt") ||
       !key.usages.includes("decrypt")
     ) {
-      throw new CredentialUnreadableError("Stored device envelope key is invalid", {
-        namespace: this.namespace,
-      });
+      throw new CredentialUnreadableError(
+        "Stored device envelope key is invalid",
+        {
+          namespace: this.namespace,
+        },
+      );
     }
     return key;
   }
@@ -95,9 +106,12 @@ export class IndexedDbEnvelopeKeyProvider implements CredentialEnvelopeKeyProvid
     return new Promise((resolve, reject) => {
       if (typeof indexedDB === "undefined") {
         reject(
-          new CredentialUnavailableError("IndexedDB device key storage is unavailable", {
-            namespace: this.namespace,
-          }),
+          new CredentialUnavailableError(
+            "IndexedDB device key storage is unavailable",
+            {
+              namespace: this.namespace,
+            },
+          ),
         );
         return;
       }
@@ -106,10 +120,13 @@ export class IndexedDbEnvelopeKeyProvider implements CredentialEnvelopeKeyProvid
         request = indexedDB.open(this.databaseName, 1);
       } catch (cause) {
         reject(
-          new CredentialUnavailableError("Unable to open IndexedDB device keys", {
-            namespace: this.namespace,
-            cause,
-          }),
+          new CredentialUnavailableError(
+            "Unable to open IndexedDB device keys",
+            {
+              namespace: this.namespace,
+              cause,
+            },
+          ),
         );
         return;
       }
@@ -121,17 +138,23 @@ export class IndexedDbEnvelopeKeyProvider implements CredentialEnvelopeKeyProvid
       request.onblocked = () => {
         blocked = true;
         reject(
-          new CredentialUnavailableError("IndexedDB device key storage is blocked", {
-            namespace: this.namespace,
-          }),
+          new CredentialUnavailableError(
+            "IndexedDB device key storage is blocked",
+            {
+              namespace: this.namespace,
+            },
+          ),
         );
       };
       request.onerror = () =>
         reject(
-          new CredentialUnavailableError("Unable to open IndexedDB device keys", {
-            namespace: this.namespace,
-            cause: request.error,
-          }),
+          new CredentialUnavailableError(
+            "Unable to open IndexedDB device keys",
+            {
+              namespace: this.namespace,
+              cause: request.error,
+            },
+          ),
         );
       request.onsuccess = () => {
         const database = request.result;
@@ -150,17 +173,22 @@ export class IndexedDbEnvelopeKeyProvider implements CredentialEnvelopeKeyProvid
     return new Promise((resolve, reject) => {
       let transaction: IDBTransaction;
       try {
-        transaction = database.transaction(
-          KEY_STORE,
-          operation === "read" ? "readonly" : "readwrite",
-        );
+        transaction =
+          operation === "read"
+            ? database.transaction(KEY_STORE, "readonly")
+            : database.transaction(KEY_STORE, "readwrite", {
+                durability: "strict",
+              });
       } catch (cause) {
         database.close();
         reject(
-          new CredentialUnavailableError("Unable to access IndexedDB device keys", {
-            namespace: this.namespace,
-            cause,
-          }),
+          new CredentialUnavailableError(
+            "Unable to access IndexedDB device keys",
+            {
+              namespace: this.namespace,
+              cause,
+            },
+          ),
         );
         return;
       }
@@ -188,7 +216,8 @@ export class IndexedDbEnvelopeKeyProvider implements CredentialEnvelopeKeyProvid
       const request = store.get(this.namespace);
       request.onsuccess = () => {
         try {
-          if (request.result !== undefined) result = this.validate(request.result);
+          if (request.result !== undefined)
+            result = this.validate(request.result);
           else if (operation === "provision") {
             store.add({ v: 1, key: candidate }, this.namespace);
             result = candidate!;
@@ -196,10 +225,13 @@ export class IndexedDbEnvelopeKeyProvider implements CredentialEnvelopeKeyProvid
         } catch (cause) {
           failure = isCredentialAccessError(cause)
             ? cause
-            : new CredentialUnavailableError("Unable to persist the device envelope key", {
-                namespace: this.namespace,
-                cause,
-              });
+            : new CredentialUnavailableError(
+                "Unable to persist the device envelope key",
+                {
+                  namespace: this.namespace,
+                  cause,
+                },
+              );
           transaction.abort();
         }
       };

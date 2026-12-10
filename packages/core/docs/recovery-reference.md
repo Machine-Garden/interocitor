@@ -15,6 +15,16 @@ Cloudflare Worker route address.
 
 ## Functions
 
+`generateRecoveryPhrase()` returns a fresh 24-word English BIP-39 phrase with
+256 bits of randomness. It throws if secure randomness is unavailable.
+`validateRecoveryPhrase(phrase)` returns a boolean for that 24-word format
+and checksum after NFKD and whitespace normalization. It checks transcription,
+while entropy depends on how the phrase was generated. Both functions are
+available from `@interocitor/core` and `@interocitor/core/crypto/recovery`.
+
+Wrapper operations accept any non-empty normalized phrase. Hosts restoring
+another phrase format can pass it directly to the wrapper APIs.
+
 | API                                          | Result                                                                                                         | Rejection conditions                                                                                        |
 | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `recoveryLocator(phrase)`                    | Stable 43-character base64url locator for the normalized phrase; mesh identity and wrapper salt are not inputs | Empty phrase or Web Crypto failure                                                                          |

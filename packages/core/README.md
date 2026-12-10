@@ -30,8 +30,9 @@ yarn add @interocitor/core
 ```
 
 Core compresses encrypted payloads with `CompressionStream("deflate-raw")`, so
-it needs a runtime that provides that format: Node.js 20.12 or later (21.2 or later on the 21 line), Cloudflare
-Workers, or a current browser.
+it needs a runtime that provides that format. Supported Node.js versions are
+20.19 or later on the 20.x line, or 22 and later. Cloudflare Workers and current
+browsers are also supported.
 
 Adapters are exported as separate package entry points, so applications import
 only the backend they use.
@@ -260,7 +261,7 @@ authorize an in-place change of the local encryption domain.
 | `db.observeChanges`                                                                                                                                                                           | Optional live observation of attempted changes and this endpoint's merge effects.         |
 | `db.connectedStores`                                                                                                                                                                          | Application-owned credentials for related meshes.                                         |
 | `PortablePassphraseKeySource`, `BoundSharedKeySource`                                                                                                                                         | Portable or application-bound key recovery.                                               |
-| `createRecoveryWrapper`, `publishRecoveryWrapper`, `recoverMeshCredentials`                                                                                                                   | Client-provided recovery phrases for portable-key meshes.                                 |
+| `generateRecoveryPhrase`, `validateRecoveryPhrase`, `createRecoveryWrapper`, `publishRecoveryWrapper`, `recoverMeshCredentials`                                                               | Generated 256-bit recovery phrases and wrappers for portable-key meshes.                  |
 | `generateShareQR`, `generateJoinQR`, `handleScannedQR`                                                                                                                                        | Recommended QR pairing flows.                                                             |
 | `createGeneratorSession`, `runScannerHandshake`                                                                                                                                               | Lower-level pairing handshake control.                                                    |
 | `PairingCapabilities`, `PairingCapabilityId`, `HandshakeChannelOptions`, `MESH_GRANT_AUTHORIZATION_V1`, `INDIRECT_MESH_ROUTING_V1`                                                            | Fail-closed negotiation for protected and indirect pairing.                               |

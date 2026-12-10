@@ -1,5 +1,9 @@
 export { IndexedDbLocalStore } from "./storage/indexed-db-local-store.ts";
 export {
+  IndexedDbEnvelopeKeyProvider,
+  type IndexedDbEnvelopeKeyOptions,
+} from "./indexeddb-envelope-key.ts";
+export {
   createResilientLocalStore,
   DEFAULT_LOCAL_OPEN_TIMEOUT_MS,
   type ResilientLocalStoreOptions,

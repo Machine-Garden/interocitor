@@ -10,6 +10,10 @@
  */
 
 import type { CredentialStore, StoredCredentials } from "@interocitor/core";
+export {
+  IndexedDbEnvelopeKeyProvider,
+  type IndexedDbEnvelopeKeyOptions,
+} from "./indexeddb-envelope-key.ts";
 import {
   credentialAvailabilityOf,
   CredentialUnavailableError,

@@ -32,7 +32,7 @@ test("Cloudflare TODO demo enforces bearer-protected mode", async ({ browser, ba
     await createSession(tab, { namespace, token: badToken });
 
     const connectError = await connectDemoExpectError(tab);
-    expect(connectError).toContain("Cloudflare Worker auth failed");
+    expect(connectError).toContain("cloudflare authenticate rejected with HTTP 403 (forbidden)");
 
     const goodToken = meshBearerForNamespace(namespace);
     const token = await createSession(tab, { namespace, token: goodToken });

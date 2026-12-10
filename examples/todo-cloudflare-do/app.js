@@ -249,7 +249,12 @@ async function connect() {
   sessionStorage.setItem("todo-cf-device-id", tabDeviceId);
   localStorage.setItem("interocitor-device-id", tabDeviceId);
 
-  const dbName = `interocitor-cf-${tabDeviceId}`;
+  // One local store per tab and mesh key: core refuses to swap keys in place.
+  const keyDigest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(session.key));
+  const keyTag = Array.from(new Uint8Array(keyDigest).slice(0, 6), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  const dbName = `interocitor-cf-${tabDeviceId}-${keyTag}`;
   const engine = new Interocitor(adapter, {
     remotePath: session.remotePath,
     dbName,

@@ -231,7 +231,7 @@ sequenceDiagram
   participant Cred as credential-custody
 
   Note over New,Old: Pairing — both present, one human
-  Old->>New: QR: ECDH public key + channel id
+  Old->>New: QR: ML-KEM-1024 public key + channel id
   New->>Host: scanner half, wrapped to the channel
   Old->>Host: mesh credentials, wrapped
   Host-->>New: opaque relay object

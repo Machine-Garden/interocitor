@@ -60,7 +60,8 @@ generator public key. It may add adapter configuration and capabilities.
 ### Cloud piece — `handshakeId`
 
 Scopes two relay files on the shared backend. Polling times out after
-`120000` ms by default; cleanup after a completed exchange is best-effort:
+`120000` ms by default. Relay cleanup is best-effort, both after a completed
+exchange and when an ML-KEM exchange fails after the scanner hello:
 
 ```
 {adapterRoot}/handshake/{handshakeId}/scanner-pub.json
@@ -78,8 +79,9 @@ enough to decrypt the credential envelope.
 
 The generator's ephemeral ML-KEM-1024 public key. The scanner encapsulates a
 shared secret to it. The generator uses its private decapsulation key to
-recover that secret. The private key stays in the generating session and its
-byte buffer is cleared when completion succeeds or fails.
+recover that secret. The private key stays in the generating session. Its
+byte buffer is cleared when `complete()` settles. A session that is never
+completed leaves the key to garbage collection.
 
 Treat the complete QR or pair URL as a short-lived invitation capability.
 Anyone who obtains that payload and can access the relay can act as the
@@ -419,9 +421,21 @@ HKDF-SHA-384 uses the ML-KEM shared secret as input material,
 `SHA-384(transcript)` as salt, and UTF-8
 `interocitor-handshake-v3/ML-KEM-1024` as info. It derives a non-extractable
 AES-256-GCM key. The complete transcript is GCM additional authenticated
-data. Shared-secret buffers are cleared after derivation. A generator session
-can be completed once, including concurrent or failed attempts. Both endpoints
-check invitation expiry locally and reject another envelope version.
+data. Shared-secret buffers are cleared after derivation. An ML-KEM generator
+session can be completed once, including concurrent or failed attempts. Both
+endpoints reject another envelope version.
+
+### Expiry and clocks
+
+Expiry bounds publication. Each endpoint checks it before writing a scanner
+hello or credential envelope. An authentic envelope that has already been read
+is accepted even if decryption finishes after the deadline.
+
+`expiresAt` is read from the generator's clock. The generator enforces it
+exactly. The scanner compares it with its own clock and tolerates the scanner
+running up to 60 seconds ahead. Keep device clocks synchronized to within that
+allowance. A scanner clock further ahead rejects fresh invitations as expired.
+A scanner clock behind the generator's is caught by the generator's check.
 
 ## Explicit classical pairing
 
@@ -439,6 +453,19 @@ V2 authenticates intent, handshake ID, both ephemeral public keys and both
 normalized capability profiles. Classical pairing retains its exposure to a
 future practical P-256 break when an attacker records invitation and relay
 material.
+
+## Migrating from earlier pairing
+
+- Clients released before ML-KEM pairing cannot decode `pq3.` invitations.
+  Upgrade both devices, or generate an explicit classical invitation.
+- Scanners now refuse classical invitations unless `handleScannedQR` or
+  `runScannerHandshake` receives `allowClassicalPairing: true`.
+- Low-level `createGeneratorSession` callers must copy `suite` and `expiresAt`
+  into the invitation payload. They must pass the invitation's `adapterConfig`
+  and `capabilities` to `complete()`, because both are authenticated.
+- `complete()` on an ML-KEM session is single-use, including after failure.
+  Create a new session for every attempt.
+- Node.js 20.19 or later 20.x, or Node.js 22 or later, is required.
 
 ## Security and custody
 

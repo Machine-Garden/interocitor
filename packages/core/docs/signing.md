@@ -55,7 +55,10 @@ PKCS8. Unknown versioned key formats and wrong key kinds are rejected.
 `generateSigningKeypair(options?)` returns `SigningKeyPair`. Its `SigningKey`
 members are opaque ML-DSA handles or Web Crypto keys for ES256. ML-DSA handles
 keep their byte material outside ordinary object serialization and support
-explicit export. The JavaScript implementation provides process-memory
+explicit export. Unlike ES256 `CryptoKey` objects, ML-DSA handles cannot be
+persisted in IndexedDB or sent through `postMessage`: structured clone yields an
+unusable handle. Persist or transfer them through the exporter and importer.
+The JavaScript implementation provides process-memory
 custody, with no hardware-backed or non-extractability guarantee. Pass an
 exported key through the matching importer when moving it across realms or
 persisting it. Code running in the authorized endpoint can still sign or

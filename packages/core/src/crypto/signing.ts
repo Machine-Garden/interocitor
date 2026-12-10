@@ -12,7 +12,6 @@ const SIGN_ALGO = { name: "ECDSA", hash: "SHA-256" } as const;
 import { base64UrlToBytes as b64urlToUint8, bytesToBase64Url as uint8ToB64url } from "./base64.ts";
 import { asBufferSource } from "./bytes.ts";
 import { ml_dsa87 } from "./post-quantum-signing.ts";
-import { sharedGlobalState } from "../core/shared-global-state.ts";
 
 const toBuffer = asBufferSource;
 
@@ -36,25 +35,32 @@ export interface GenerateSigningKeypairOptions {
   algorithm?: SigningAlgorithm;
 }
 
-const postQuantumKeys = sharedGlobalState(
-  "core.crypto.ml-dsa-handles.v1",
-  () => new WeakMap<PostQuantumSigningKey, Uint8Array>(),
-  (value) => value instanceof WeakMap,
-);
+// Realm-wide symbol, so handles cross duplicated copies of this module. The
+// material property is non-configurable on a frozen handle, so its bytes cannot
+// be swapped after creation. Each read returns a fresh copy. Symbol keys are
+// skipped by JSON and structured clone, which yields a dead handle.
+const POST_QUANTUM_MATERIAL = Symbol.for("interocitor.core.crypto.ml-dsa-material.v1");
 
 function isPostQuantumKey(key: SigningKey): key is PostQuantumSigningKey {
   return key.algorithm === "ML-DSA-87";
 }
 
 function holdPostQuantumKey(bytes: Uint8Array, type: "public" | "private"): PostQuantumSigningKey {
-  const key: PostQuantumSigningKey = Object.freeze({ algorithm: "ML-DSA-87", type });
-  postQuantumKeys.set(key, bytes);
-  return key;
+  const held = new Uint8Array(bytes);
+  const key = { algorithm: "ML-DSA-87", type } as const;
+  Object.defineProperty(key, POST_QUANTUM_MATERIAL, {
+    get: Object.freeze(() => new Uint8Array(held)),
+    enumerable: false,
+    configurable: false,
+  });
+  return Object.freeze(key);
 }
 
 function postQuantumMaterial(key: PostQuantumSigningKey, type: "public" | "private"): Uint8Array {
-  const bytes = postQuantumKeys.get(key);
-  if (key.type !== type || !bytes) throw new TypeError(`Invalid ${type} signing key`);
+  // Own property only: a dead handle must not inherit material from a prototype.
+  const bytes: unknown = Object.getOwnPropertyDescriptor(key, POST_QUANTUM_MATERIAL)?.get?.();
+  if (key.type !== type || !(bytes instanceof Uint8Array))
+    throw new TypeError(`Invalid ${type} signing key`);
   return bytes;
 }
 
@@ -95,6 +101,7 @@ export async function exportPublicKey(key: SigningKey): Promise<string> {
 
 /** Import an exported public key. Its trusted format selects the verification algorithm. */
 export async function importPublicKey(spki: string): Promise<SigningKey> {
+  if (typeof spki !== "string") throw new TypeError("Unsupported signing key format or kind");
   if (spki.startsWith("ic-signing:")) return importPostQuantumKey(spki, "public");
   return crypto.subtle.importKey("spki", toBuffer(b64urlToUint8(spki)), ECDSA_PARAMS, true, [
     "verify",
@@ -110,6 +117,7 @@ export async function exportPrivateKey(key: SigningKey): Promise<string> {
 
 /** Import a private key produced by exportPrivateKey, rejecting unknown versions and algorithms. */
 export async function importPrivateKey(pkcs8: string): Promise<SigningKey> {
+  if (typeof pkcs8 !== "string") throw new TypeError("Unsupported signing key format or kind");
   if (pkcs8.startsWith("ic-signing:")) return importPostQuantumKey(pkcs8, "private");
   return crypto.subtle.importKey("pkcs8", toBuffer(b64urlToUint8(pkcs8)), ECDSA_PARAMS, true, [
     "sign",

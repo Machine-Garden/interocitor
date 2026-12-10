@@ -20,7 +20,7 @@ secrets that reverse that; it authenticates nobody.
 ## Technology
 
 Web Crypto in TypeScript, CryptoKit in Swift, and the Python standard library —
-AES-GCM for content, ECDH for pairing, a password-hardening KDF for recovery.
+AES-GCM for content, ML-KEM-1024 for pairing (ECDH P-256 by explicit opt-in), a password-hardening KDF for recovery.
 
 ## Implementation coordinates
 

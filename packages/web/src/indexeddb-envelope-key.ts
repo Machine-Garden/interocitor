@@ -150,10 +150,12 @@ export class IndexedDbEnvelopeKeyProvider implements CredentialEnvelopeKeyProvid
     return new Promise((resolve, reject) => {
       let transaction: IDBTransaction;
       try {
-        transaction = database.transaction(
-          KEY_STORE,
-          operation === "read" ? "readonly" : "readwrite",
-        );
+        transaction =
+          operation === "read"
+            ? database.transaction(KEY_STORE, "readonly")
+            : database.transaction(KEY_STORE, "readwrite", {
+                durability: "strict",
+              });
       } catch (cause) {
         database.close();
         reject(

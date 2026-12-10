@@ -160,7 +160,7 @@ closed.
 
 Use a public, separately authorized bootstrap adapter for the handshake relay.
 After approval, put the recipient-specific final adapter configuration in
-`connectionConfig`. That field travels only inside the ECDH-encrypted,
+`connectionConfig`. That field travels only inside the pairing-encrypted (ML-KEM-1024 by default),
 AES-GCM-protected credential envelope; public `adapterConfig` remains
 credential-free bootstrap information.
 

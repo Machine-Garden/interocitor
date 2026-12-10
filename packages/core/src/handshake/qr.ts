@@ -137,9 +137,13 @@ export function decodeQRPayload(encoded: string): HandshakeQRPayload {
     if (parts.length !== 3 || !/^[A-Za-z0-9_-]+$/.test(parts[2])) {
       throw new Error("Invalid handshake QR payload");
     }
-    const metadata = JSON.parse(new TextDecoder().decode(base64UrlToBytes(parts[1])));
-    if (metadata?.suite !== "ML-KEM-1024") throw new Error("Invalid handshake QR payload");
-    return snapshotHandshakeQRPayload({ ...metadata, generatorPub: parts[2] });
+    try {
+      const metadata = JSON.parse(new TextDecoder().decode(base64UrlToBytes(parts[1])));
+      if (metadata?.suite !== "ML-KEM-1024") throw new Error("Unsupported suite");
+      return snapshotHandshakeQRPayload({ ...metadata, generatorPub: parts[2] });
+    } catch {
+      throw new Error("Invalid handshake QR payload");
+    }
   }
   const json = new TextDecoder().decode(base64UrlToBytes(encoded));
   const payload = JSON.parse(json) as unknown;

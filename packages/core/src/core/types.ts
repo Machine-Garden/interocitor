@@ -786,7 +786,7 @@ export interface StorageAdapter {
    *
    * Must NOT include credentials (passwords, tokens, OAuth secrets).
    * The scanner uses this to configure their own adapter instance before
-   * starting the ECDH relay exchange.
+   * starting the pairing relay exchange.
    *
    * Returns undefined for adapters where the backend address is already
    * baked into the app (e.g. a fixed Cloudflare Worker URL known to all

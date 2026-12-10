@@ -82,12 +82,13 @@
     "access": "public"
   },
   "scripts": {
-    "build": "rm -rf ./dist && tsc -p tsconfig.json && esbuild src/crypto/recovery-phrase.ts --bundle --platform=browser --format=esm --target=es2020 --outdir=dist/crypto",
+    "build": "rm -rf ./dist && tsc -p tsconfig.json && esbuild src/crypto/recovery-phrase.ts src/handshake/post-quantum.ts --bundle --platform=browser --format=esm --target=es2020 --outbase=src --outdir=dist",
     "validate": "node ./dist/index.js",
     "test:unit": "yarn build && node --test tests/*.test.mjs",
     "test:e2e": "yarn build && playwright test -c ./playwright.config.ts"
   },
   "dependencies": {
+    "@noble/post-quantum": "0.7.1",
     "@scure/bip39": "2.4.0"
   },
   "devDependencies": {

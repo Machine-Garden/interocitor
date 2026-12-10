@@ -2,8 +2,9 @@
 
 Interocitor lets any two devices join the same mesh by scanning a QR code.
 The same payload can also travel in a URL fragment. In both cases, portable
-mesh credentials cross the relay only inside an ephemeral ECDH-encrypted
-envelope.
+mesh credentials cross the relay inside an AES-256-GCM envelope whose key is
+established with ephemeral ML-KEM-1024. The invitation expires after two
+minutes by default, including time spent showing it to the user.
 
 Both devices need a way to reach and authenticate to the relay backend.
 `adapterConfig` can tell the scanner which backend endpoint to use, but it
@@ -38,14 +39,16 @@ Both directions use the same wire protocol.
 
 ## QR and pair-link payload
 
-The direct-mode payload has three required fields and may add `adapterConfig`.
-Capability-aware pairing can also add `capabilities`:
+A post-quantum invitation carries the suite, expiry, intent, handshake ID and
+generator public key. It may add adapter configuration and capabilities.
 
 ```jsonc
 {
+  "suite": "ML-KEM-1024",
+  "expiresAt": 1796447100000, // Unix milliseconds
   "intent": "share", // or "join"
   "handshakeId": "3f9ac2…e1", // random 12-byte hex      ← CLOUD PIECE
-  "generatorPub": "MFkwEwYH…", // ECDH-P256 public key    ← INVITATION PIECE
+  "generatorPub": "<base64url>", // raw ML-KEM-1024 public key    ← INVITATION PIECE
   "adapterConfig": "{\"baseUrl\":…}", // backend connection info  ← WHERE TO RELAY
   "capabilities": {
     "supported": ["mesh-routing:indirect:v1"],
@@ -57,7 +60,8 @@ Capability-aware pairing can also add `capabilities`:
 ### Cloud piece — `handshakeId`
 
 Scopes two relay files on the shared backend. Polling times out after
-`120000` ms by default; cleanup after a completed exchange is best-effort:
+`120000` ms by default. Relay cleanup is best-effort, both after a completed
+exchange and when an ML-KEM exchange fails after the scanner hello:
 
 ```
 {adapterRoot}/handshake/{handshakeId}/scanner-pub.json
@@ -73,9 +77,11 @@ enough to decrypt the credential envelope.
 
 ### Invitation piece — `generatorPub`
 
-The generator's ephemeral ECDH-P256 public key. The scanner uses it to derive
-a wrapping key via ECDH. The corresponding private key never leaves the
-generating device.
+The generator's ephemeral ML-KEM-1024 public key. The scanner encapsulates a
+shared secret to it. The generator uses its private decapsulation key to
+recover that secret. The private key stays in the generating session. Its
+byte buffer is cleared when `complete()` settles. A session that is never
+completed leaves the key to garbage collection.
 
 Treat the complete QR or pair URL as a short-lived invitation capability.
 Anyone who obtains that payload and can access the relay can act as the
@@ -119,7 +125,7 @@ boundary.
 
 `remotePath`, `passphrase`, and the optional recipient-specific
 `connectionConfig` never appear in the QR. They travel through the relay,
-encrypted with the ECDH-derived wrapping key. Credentials (passwords, tokens,
+encrypted with the session wrapping key. Credentials (passwords, tokens,
 OAuth secrets) never appear in the QR either.
 
 ## Negotiate required pairing features
@@ -151,29 +157,17 @@ profile makes `decodeQRPayload()` throw `Invalid handshake QR payload` and
 makes `parseQRFromUrl()` return `null`; malformed scanner hello metadata
 rejects generator completion.
 
-The QR advertises the generator's profile. The scanner advertises its profile
-in `scanner-pub.json`. Both sides check that every required feature is
-supported before accepting credentials. If either side requires a feature,
-the credential envelope uses version 2 and binds both normalized profiles,
-both ephemeral public keys, the intent, and handshake ID as AES-GCM additional
-authenticated data. Changing an advertised profile or substituting a
-version-1 envelope therefore fails.
+The invitation advertises the generator's profile, and the scanner hello carries
+the scanner's profile. Both endpoints check all required features before
+sending or accepting credentials. Every ML-KEM exchange uses a version-3
+envelope and authenticates both normalized profiles, both key-establishment
+messages, intent, handshake ID, suite, expiry and adapter configuration. This
+binding applies even when neither participant requires a capability. A changed
+profile or an envelope with another version fails authentication or validation.
 
-This is an acceptance guarantee, not a relay-write filter. A hostile or older
-peer that can reach the backend can still upload arbitrary ciphertext. A
-participant with unmet requirements rejects before accepting those
-credentials; a conforming participant also checks compatibility before it
-intentionally sends its own.
-
-If neither side requires a capability, the credential envelope remains the
-version-1 shape. Optional `StorageAdapter.getPairingCapabilities()`
-metadata is unioned with explicit per-call `capabilities`; an explicit option
-cannot remove an adapter requirement.
-
-A capability profile states what the application is prepared to do. It does
-not authenticate the person holding the invitation, approve a grant, or prove
-that a route binding exists. Those decisions remain with the host identity and
-control service.
+Optional `StorageAdapter.getPairingCapabilities()` metadata is unioned with
+explicit per-call capabilities. Applications cannot remove adapter requirements
+through a narrower per-call profile.
 
 ## Recommended API flow
 
@@ -364,161 +358,150 @@ are applied automatically.
 
 ## Protocol reference
 
-### Wire sequence — `share` intent
+The generator creates an ephemeral ML-KEM-1024 key pair using pinned
+`@noble/post-quantum`. Its 1,568-byte public key travels in the invitation.
+The scanner encapsulates a fresh shared secret and publishes the 1,568-byte
+KEM ciphertext in `scanner-pub.json`. The generator decapsulates it. Both
+endpoints derive the same AES-256-GCM wrapping key and authenticate the same
+transcript. In share mode the generator writes credentials. In join mode the
+scanner writes credentials. The receiving endpoint performs best-effort relay
+cleanup after successful decryption.
 
-```
-Generator (has credentials)            Relay backend              Scanner (joining)
-───────────────────────────            ─────────────              ─────────────────
-generate ephemeral ECDH keypair (Eg, eg)
-encode {intent:"share", handshakeId, Eg, capabilities?}
-→ QR / pair URL
+### Compact invitation
 
-                                                        scan QR → parse {handshakeId, Eg}
-                                                        validate required capabilities
-                                                        generate ephemeral keypair (Es, es)
-                                                        sharedSecret = ECDH(Eg, es)
-                                                        wrappingKey  = HKDF-SHA-256(sharedSecret)
-                                  ← scanner-pub.json {pub: Es, capabilities?}
+`encodeQRPayload` returns `pq3.<metadata>.<generatorPub>`. Metadata is
+base64url-encoded UTF-8 JSON with every declared invitation field except
+`generatorPub`. The final segment is the public key's base64url encoding.
+Keeping it outside the metadata avoids encoding a large key twice. A minimal
+invitation fits a QR code with sufficient capacity. Adapter configuration,
+capability lists and pair URL prefixes increase the required capacity, so use
+a large QR or a protected out-of-band pair link when needed. Decode with
+`decodeQRPayload` or `parseQRFromUrl`. Decoding rejects inputs over 32 KiB.
 
-read scanner-pub.json → Es + scanner capabilities
-sharedSecret = ECDH(Es, eg)
-wrappingKey  = HKDF-SHA-256(sharedSecret)       [same key, by ECDH commutativity]
-validate required capabilities
-encrypt {remotePath, passphrase?, connectionConfig?} with wrappingKey
-                                  credentials.json →
-                                                        read credentials.json
-                                                        decrypt → remotePath, passphrase,
-                                                                  connectionConfig?
-                                                        delete scanner-pub.json, credentials.json
-                                                        → configure engine and connect
-```
+### Relay records
 
-### Wire sequence — `join` intent
-
-```
-Generator (wants credentials)          Relay backend              Scanner (has credentials)
-─────────────────────────────          ─────────────              ────────────────────────
-generate ephemeral ECDH keypair (Eg, eg)
-encode {intent:"join", handshakeId, Eg, capabilities?}
-→ QR / pair URL
-
-                                                        scan QR → parse {handshakeId, Eg}
-                                                        validate required capabilities
-                                                        generate ephemeral keypair (Es, es)
-                                                        sharedSecret = ECDH(Eg, es)
-                                                        wrappingKey  = HKDF-SHA-256(sharedSecret)
-                                  ← scanner-pub.json {pub: Es, capabilities?}
-                                                        encrypt {remotePath, passphrase?,
-                                                                 connectionConfig?} with wrappingKey
-                                  ← credentials.json
-
-read scanner-pub.json → Es + scanner capabilities
-sharedSecret = ECDH(Es, eg)
-wrappingKey  = HKDF-SHA-256(sharedSecret)
-validate required capabilities
-read credentials.json
-decrypt → remotePath, passphrase, connectionConfig?
-delete scanner-pub.json, credentials.json
-→ configure engine and connect
-```
-
----
-
-## Relay file formats
-
-`scanner-pub.json` — written by scanner, read by generator. The
-`capabilities` member is omitted for an empty profile:
+The scanner writes this JSON to `scanner-pub.json`. Empty capabilities may
+be omitted.
 
 ```json
 {
-  "pub": "<base64url SPKI of scanner's ephemeral ECDH public key>",
-  "capabilities": {
-    "supported": ["mesh-routing:indirect:v1"],
-    "required": ["mesh-routing:indirect:v1"]
-  }
+  "v": 3,
+  "suite": "ML-KEM-1024",
+  "cipherText": "<base64url ML-KEM ciphertext>",
+  "capabilities": { "supported": [] }
 }
 ```
 
-`credentials.json` — written by whichever side has credentials. Version 1 is
-retained when neither participant requires a capability:
+The credential sender writes `credentials.json` with
+`{ "v": 3, "iv": "<base64url>", "ct": "<base64url>" }`. The IV is 12 random
+bytes, and `ct` includes the 16-byte GCM tag. The plaintext holds
+`remotePath`, optional `passphrase`, and optional `connectionConfig`.
+An omitted passphrase is returned as `null` for an unencrypted mesh.
 
-```json
-{ "v": 1, "iv": "<base64url AES-GCM IV>", "ct": "<base64url ciphertext>" }
+### Transcript and derivation
+
+The transcript is UTF-8 JSON with these fields in this order. Capability
+profiles contain sorted, deduplicated `supported` and `required` arrays.
+Absent `adapterConfig` is omitted from JSON.
+
+```text
+v = 3
+suite = "ML-KEM-1024"
+expiresAt
+intent
+handshakeId
+generatorPub
+adapterConfig (when present)
+cipherText
+generatorCapabilities
+scannerCapabilities
 ```
 
-Version 2 has the same JSON fields with `"v": 2`. Its AES-GCM additional
-authenticated data binds the intent, handshake ID, both public keys, and both
-normalized capability profiles. The additional data is not stored in the
-envelope because each participant reconstructs it from its local session.
+HKDF-SHA-384 uses the ML-KEM shared secret as input material,
+`SHA-384(transcript)` as salt, and UTF-8
+`interocitor-handshake-v3/ML-KEM-1024` as info. It derives a non-extractable
+AES-256-GCM key. The complete transcript is GCM additional authenticated
+data. Shared-secret buffers are cleared after derivation. An ML-KEM generator
+session can be completed once, including concurrent or failed attempts. Both
+endpoints reject another envelope version.
 
-The ciphertext decrypts to:
+### Expiry and clocks
 
-```json
-{
-  "remotePath": "/team-alpha",
-  "passphrase": "<high-entropy base58 value>",
-  "connectionConfig": "<optional recipient-specific adapter configuration>"
-}
-```
+Expiry bounds publication. Each endpoint checks it before writing a scanner
+hello or credential envelope. An authentic envelope that has already been read
+is accepted even if decryption finishes after the deadline.
 
-`passphrase` is omitted on the wire and returned as `null` for unencrypted
-meshes. `connectionConfig` is also omitted unless the application supplies a
-recipient-specific final connection.
+`expiresAt` is read from the generator's clock. The generator enforces it
+exactly. The scanner compares it with its own clock and tolerates the scanner
+running up to 60 seconds ahead. Keep device clocks synchronized to within that
+allowance. A scanner clock further ahead rejects fresh invitations as expired.
+A scanner clock behind the generator's is caught by the generator's check.
 
-## Key derivation
+## Explicit classical pairing
 
-```
-sharedSecret  =  ECDH-P256(myPrivKey, peerPubKey)          // 256 bits
-wrappingKey   =  HKDF-SHA-256(sharedSecret,
-                   salt = 0x00…00 (32 bytes),
-                   info = "interocitor-handshake-v1")       // AES-GCM-256
-```
+A deployment enrolling a classical peer can select `suite: "ECDH-P256"`
+in `generateShareQR`, `generateJoinQR` or `createGeneratorSession`.
+The scanner must set `allowClassicalPairing: true` in
+`handleScannedQR` or `runScannerHandshake`. Suite selection is local policy.
+The runtime performs no automatic fallback.
 
-Both devices derive the same `wrappingKey` independently, because ECDH is
-commutative:
+Classical invitations omit `suite` and use base64url JSON. Their ECDH P-256
+secret feeds HKDF-SHA-256 with a zero 32-byte salt and info
+`interocitor-handshake-v1`, producing an AES-256-GCM key. They use envelope
+v1 when neither side requires features, and v2 when a side requires them.
+V2 authenticates intent, handshake ID, both ephemeral public keys and both
+normalized capability profiles. Classical pairing retains its exposure to a
+future practical P-256 break when an attacker records invitation and relay
+material.
 
-```
-ECDH(Eg, es) == ECDH(Es, eg)   ✓
-```
+## Migrating from earlier pairing
 
-## Security properties
+- Clients released before ML-KEM pairing cannot decode `pq3.` invitations.
+  Upgrade both devices, or generate an explicit classical invitation.
+- Scanners now refuse classical invitations unless `handleScannedQR` or
+  `runScannerHandshake` receives `allowClassicalPairing: true`.
+- Low-level `createGeneratorSession` callers must copy `suite` and `expiresAt`
+  into the invitation payload. They must pass the invitation's `adapterConfig`
+  and `capabilities` to `complete()`, because both are authenticated.
+- `complete()` on an ML-KEM session is single-use, including after failure.
+  Create a new session for every attempt.
+- Node.js 20.19 or later 20.x, or Node.js 22 or later, is required.
 
-| Property                                           | Mechanism                                                                                                                   |
-| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Mesh credentials never in the payload              | Payload carries intent, relay scope, generator public key, and optional non-secret adapter config                           |
-| Credentials never in plaintext on the relay        | AES-GCM-256 encrypted before upload                                                                                         |
-| Forward secrecy                                    | Both ECDH keypairs are ephemeral; discarded after handshake                                                                 |
-| Cloud access alone is not enough                   | Relay files omit `generatorPub`; deriving the wrapping key requires the invitation payload as well as a scanner private key |
-| Payload possession is sufficient to act as scanner | Treat a QR image or pair URL as a short-lived invitation and do not publish or log it                                       |
-| Session isolation                                  | Each handshake gets a fresh random `handshakeId`                                                                            |
-| Required-feature downgrade is rejected             | Both peers validate requirements; version 2 authenticates the normalized negotiation transcript                             |
-| Relay files self-destruct                          | Deleted on success by the receiving side (best-effort)                                                                      |
-| No protocol-specific relay server                  | Direct mode can use the mesh backend; protected mode can use a separately authorized bootstrap adapter                      |
+## Security and custody
 
-## Low-level exports
+An invitation and relay access permit acting as scanner. Protect QR images
+and pair links from logs, analytics and unintended recipients. The protocol
+authenticates possession of the invitation, and the host owns the human
+authorization decision and storage-provider authentication. The relay sees
+the handshake ID, KEM ciphertext, capability metadata, encrypted credential
+size and timing. It receives neither the generator public key nor plaintext
+mesh credentials from this protocol.
 
-For custom UI flows or alternative transports, import these APIs from
-`@interocitor/core`. The QR encoding APIs, capability constants,
-`PairingCapabilities`, and `PairingCapabilityId` are also available from
-`@interocitor/core/handshake/qr`.
+ML-KEM protects key establishment against the attacks its standard addresses.
+Its implementation and this protocol composition require security review.
+An authorized endpoint still receives the mesh credential and plaintext data.
+Copied mesh keys and vulnerable historical pairing transcripts keep their
+original exposure. Stronger enrollment alone leaves those past copies
+relevant for the same key's remaining lifetime. See
+[the security model](security-model.md).
 
-```ts
-// QR encoding
-encodeQRPayload(payload); // HandshakeQRPayload → base64url string
-decodeQRPayload(encoded); // base64url string → HandshakeQRPayload
-buildPairUrl(baseUrl, payload); // builds https://…#hs=… URL
-parseQRFromUrl(hash); // extracts payload from window.location.hash
+Pairing establishes access to an existing mesh without changing its row,
+snapshot or durable-file encryption formats. Replacing an exposed mesh key
+requires a separate migration to a new key and secure distribution to every
+retained endpoint.
 
-// ECDH primitives
-generateECDHKeypair(); // → CryptoKeyPair (P-256, extractable)
-exportECDHPublicKey(key); // → base64url SPKI string
-importECDHPublicKey(spki); // → CryptoKey
+## Low-level sessions
 
-// Channel layer (full control)
-createGeneratorSession(); // → { generatorPub, complete() }
-runScannerHandshake(adapter, payload, ownCredentials, relayBase, options);
-```
+Use `createGeneratorSession({ suite?, timeoutMs? })` for custom ceremonies.
+Copy its `suite`, `expiresAt` and `generatorPub` into the invitation, then
+call `complete(adapter, handshakeId, relayBase, intent, credentials, options)`.
+Pass the same capability profile and `adapterConfig` used in the invitation
+through completion options. The scanner calls
+`runScannerHandshake(adapter, payload, credentials, relayBase, options)`.
+Both low-level operations are exported from `@interocitor/core`.
 
-`HandshakeChannelOptions` is the low-level `options` contract. Its
-`pollIntervalMs` and `timeoutMs` defaults are 2,000 ms and 120,000 ms; its
-optional `capabilities` is the local capability profile.
+`HandshakeChannelOptions` supplies polling, timeout and capabilities, plus
+the generator's advertised adapter configuration and explicit scanner-side
+classical permission. `GeneratorSessionOptions` supplies suite and lifetime.
+The QR subpath exports encoding helpers and the `PairingSuite`,
+`HandshakeQRPayload` and capability types.

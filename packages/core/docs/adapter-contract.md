@@ -227,8 +227,8 @@ initialized local row operations available for a later retry.
 
 - Returns an opaque adapter‑specific config string the scanner uses to
   configure their own adapter during pairing.
-- MUST NOT include credentials. The handshake exchanges keys over an
-  ECDH relay; the config identifies how to reach the same backend endpoint,
+- MUST NOT include credentials. The handshake establishes a wrapping key over
+  the relay; the config identifies how to reach the same backend endpoint,
   not its password or the mesh `remotePath`. The `remotePath` travels inside
   the encrypted handshake credential envelope.
 

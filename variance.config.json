@@ -1,0 +1,16 @@
+{
+  "suites": {
+    "python": {
+      "kind": "unit",
+      "before": [
+        "package.json",
+        "packages/core/package.json",
+        "packages/core/src",
+        "packages/core/tsconfig.json",
+        "packages/interocitor-python/pyproject.toml",
+        "tsconfig.json",
+        "yarn.lock"
+      ]
+    }
+  }
+}

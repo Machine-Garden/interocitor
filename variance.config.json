@@ -1,7 +1,15 @@
 {
   "suites": {
-    "python": {
+    "python-unit": {
       "kind": "unit",
+      "before": [
+        "package.json",
+        "packages/interocitor-python/pyproject.toml",
+        "yarn.lock"
+      ]
+    },
+    "python-integration": {
+      "kind": "integration",
       "before": [
         "package.json",
         "packages/core/package.json",

@@ -51,6 +51,10 @@ extra:
 python -m pip install -e "packages/interocitor-python[test]"
 ```
 
+From the repository root, run `yarn test:python:record` to record the unit and
+integration suites with Variance Authority. This command requires CPython 3.12
+or newer as `python3` on your `PATH`.
+
 Pin the Git URL to a tag or commit for a production deployment. The package
 does not load .env files or manage secret storage: a launcher or application
 owns that choice and passes resolved values to Interocitor.

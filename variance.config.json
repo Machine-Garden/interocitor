@@ -1,0 +1,24 @@
+{
+  "suites": {
+    "python-unit": {
+      "kind": "unit",
+      "before": [
+        "package.json",
+        "packages/interocitor-python/pyproject.toml",
+        "yarn.lock"
+      ]
+    },
+    "python-integration": {
+      "kind": "integration",
+      "before": [
+        "package.json",
+        "packages/core/package.json",
+        "packages/core/src",
+        "packages/core/tsconfig.json",
+        "packages/interocitor-python/pyproject.toml",
+        "tsconfig.json",
+        "yarn.lock"
+      ]
+    }
+  }
+}
